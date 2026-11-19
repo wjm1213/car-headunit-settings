@@ -1,0 +1,34 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.tencent.mm'
+    compileSdk 33
+
+    defaultConfig {
+        // 注：原包沿用 com.tencent.mm 以兼容部分车机白名单；如需与微信共存可改为其他包名
+        applicationId "com.tencent.mm"
+        minSdk 21
+        targetSdk 28
+        versionCode 53
+        versionName "5.3"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    // 纯原生 Android SDK 实现，零第三方依赖，安装包体积最小
+}
