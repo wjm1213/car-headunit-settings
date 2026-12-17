@@ -4,17 +4,19 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.provider.Settings;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
@@ -33,35 +35,56 @@ import java.io.File;
 import java.io.FileReader;
 
 /**
- * 桌面悬浮球组件：支持长按锁定/解锁位置、拖动记忆坐标、缩放比例切换以及实时性能监控（CPU / 运存 / 温度）。
+ * 桌面一体化悬浮监控球组件（v6.5）：
+ * - 优先承载于系统级无障碍悬浮层 (TYPE_ACCESSIBILITY_OVERLAY)，免权限重置且天然高于原厂车机桌面；
+ * - 性能态：极简银环圆形三行实时监控球（CPU 44% / RAM 31% / 38°C）；
+ * - 图标态：深空蓝圆形小车悬浮球 + 锁定角标；
+ * - 支持 100%/125%/150% 缩放、100%/80%/60% 透明度、应用内预览显示开关，以及系统页一体化“◀ 返回 | ✕”胶囊。
  */
 public class FloatBubble {
     private static final String TAG = "FloatBubble";
-    private static final String PREF_UI = "ui_pref";
-    private static final int BASE_DP = 60;
+    private static final int BASE_ICON_DP = 58;
+    private static final int STATS_CIRCLE_DP = 72;
+    private static final int NAV_EXT_W_DP = 88; // 6dp 间距 + 82dp 扩展胶囊
+    private static final int NAV_PILL_W_DP = 82;
+    private static final int NAV_PILL_H_DP = 46;
     private static final int[] PERCENTS = {100, 125, 150};
+    private static final int[] ALPHAS = {100, 80, 60};
+
+    private static final int COLOR_VALUE_NORMAL = 0xFFF8FAFC;
+    private static final int COLOR_TEMP_MUTED = 0xFFE2E8F0;
     private static final int COLOR_WARN_RED = 0xFFFF5252;
-    private static final int TYPE_OVERLAY = Build.VERSION.SDK_INT >= 26
+
+    private static final int TYPE_APP_OVERLAY = Build.VERSION.SDK_INT >= 26
             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             : WindowManager.LayoutParams.TYPE_PHONE;
 
     static Context app;
+    static volatile boolean mainActivityResumed;
 
-    private static WindowManager wm;
+    private static WindowManager activeWm;
+    private static boolean usingAccessibilityLayer;
     private static WindowManager.LayoutParams boxLp;
     private static LinearLayout rootBox;
     private static FrameLayout circle;
+    private static LinearLayout navPill;
+    private static TextView navBackText;
+    private static ImageView navBackIcon;
+    private static ImageView navCloseIcon;
     private static ImageView carIcon;
+    private static FrameLayout lockBadgeWrap;
     private static ImageView lockBadge;
     private static LinearLayout statsBox;
-    private static TextView statL1;
-    private static TextView statL2;
-    private static TextView statL3;
+
+    private static TextView statLine1;
+    private static TextView statLine2;
+    private static TextView statLine3;
 
     private static final Handler ui = new Handler(Looper.getMainLooper());
     private static HandlerThread statsThread;
     private static Handler statsHandler;
 
+    private static boolean navToolsActive;
     private static boolean holdDone;
     private static int cpuMode;
     private static long prevTotal;
@@ -80,10 +103,10 @@ public class FloatBubble {
             holdDone = true;
             boolean nextLocked = !locked();
             setLocked(nextLocked);
-            if (lockBadge != null) {
-                lockBadge.setVisibility(nextLocked ? View.VISIBLE : View.GONE);
+            if (lockBadgeWrap != null) {
+                lockBadgeWrap.setVisibility(nextLocked ? View.VISIBLE : View.GONE);
             }
-            toast(app, nextLocked ? "已锁定位置" : "已解锁，可拖动");
+            toast(app, nextLocked ? "已锁定悬浮球位置" : "已解锁，可自由拖动");
         }
     };
 
@@ -93,7 +116,7 @@ public class FloatBubble {
             if (statsBox == null || !statsOn()) {
                 return;
             }
-            final String cpuText = cpuText();
+            final String cpuVal = cpuText();
             final int memPercent = readMemPercent();
             final String temp = readTemp();
 
@@ -104,10 +127,9 @@ public class FloatBubble {
                         return;
                     }
                     String memStr = memPercent < 0 ? "--" : (memPercent + "%");
-                    setStatLine(statL1, "CPU ", cpuText);
-                    setStatLine(statL2, "运存 ", memStr);
-                    setStatLine(statL3, "", temp);
-                    clampPositionAndUpdate();
+                    updateStatLine(statLine1, "CPU " + cpuVal, digits(cpuVal) >= 85);
+                    updateStatLine(statLine2, "RAM " + memStr, memPercent >= 85);
+                    updateStatLine(statLine3, temp, digits(temp) >= 85);
                 }
             });
 
@@ -120,7 +142,7 @@ public class FloatBubble {
 
     private static synchronized Handler getStatsHandler() {
         if (statsThread == null || !statsThread.isAlive()) {
-            statsThread = new HandlerThread("float-stats");
+            statsThread = new HandlerThread("float-worker");
             statsThread.start();
             statsHandler = new Handler(statsThread.getLooper());
         }
@@ -129,7 +151,7 @@ public class FloatBubble {
 
     static boolean isEnabled() {
         try {
-            return app.getSharedPreferences(PREF_UI, 0).getBoolean("float_on", false);
+            return UiPrefs.sp(app).getBoolean("float_on", false);
         } catch (Throwable unused) {
             return false;
         }
@@ -137,14 +159,31 @@ public class FloatBubble {
 
     static void setEnabled(boolean enabled) {
         try {
-            app.getSharedPreferences(PREF_UI, 0).edit().putBoolean("float_on", enabled).apply();
+            UiPrefs.sp(app).edit().putBoolean("float_on", enabled).apply();
         } catch (Throwable unused) {
         }
     }
 
+    static boolean isLocked() {
+        return locked();
+    }
+
+    static void setLockedFromApp(Context context, boolean lockedState) {
+        app = context.getApplicationContext();
+        setLocked(lockedState);
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (lockBadgeWrap != null) {
+                    lockBadgeWrap.setVisibility(locked() ? View.VISIBLE : View.GONE);
+                }
+            }
+        });
+    }
+
     private static boolean locked() {
         try {
-            return app.getSharedPreferences(PREF_UI, 0).getBoolean("float_locked", true);
+            return UiPrefs.sp(app).getBoolean("float_locked", true);
         } catch (Throwable unused) {
             return true;
         }
@@ -152,14 +191,14 @@ public class FloatBubble {
 
     private static void setLocked(boolean locked) {
         try {
-            app.getSharedPreferences(PREF_UI, 0).edit().putBoolean("float_locked", locked).apply();
+            UiPrefs.sp(app).edit().putBoolean("float_locked", locked).apply();
         } catch (Throwable unused) {
         }
     }
 
     private static int percent() {
         try {
-            int saved = app.getSharedPreferences(PREF_UI, 0).getInt("float_percent", 100);
+            int saved = UiPrefs.sp(app).getInt("float_percent", 100);
             for (int p : PERCENTS) {
                 if (p == saved) {
                     return saved;
@@ -172,58 +211,128 @@ public class FloatBubble {
 
     private static void setPercent(int percent) {
         try {
-            app.getSharedPreferences(PREF_UI, 0).edit().putInt("float_percent", percent).apply();
+            UiPrefs.sp(app).edit().putInt("float_percent", percent).apply();
         } catch (Throwable unused) {
         }
     }
 
+    static int currentAlphaPercent() {
+        try {
+            int saved = UiPrefs.sp(app).getInt("float_alpha", 100);
+            for (int a : ALPHAS) {
+                if (a == saved) {
+                    return saved;
+                }
+            }
+        } catch (Throwable unused) {
+        }
+        return 100;
+    }
+
+    static void setAlphaPercentFromApp(Context context, int alphaPct) {
+        app = context.getApplicationContext();
+        try {
+            UiPrefs.sp(app).edit().putInt("float_alpha", alphaPct).apply();
+        } catch (Throwable unused) {
+        }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                applyAlpha();
+            }
+        });
+    }
+
+    static boolean showInApp() {
+        return UiPrefs.isFloatShowInApp(app);
+    }
+
+    static void setShowInApp(Context context, boolean show) {
+        app = context.getApplicationContext();
+        try {
+            UiPrefs.sp(app).edit().putBoolean("float_show_in_app", show).apply();
+        } catch (Throwable unused) {
+        }
+        syncVisibilityForCurrentScreen();
+    }
+
     static boolean statsOn() {
         try {
-            return app.getSharedPreferences(PREF_UI, 0).getBoolean("float_stats", false);
+            return UiPrefs.sp(app).getBoolean("float_stats", true);
         } catch (Throwable unused) {
-            return false;
+            return true;
         }
     }
 
     static void setStatsOn(Context context, boolean on) {
         app = context.getApplicationContext();
         try {
-            app.getSharedPreferences(PREF_UI, 0).edit().putBoolean("float_stats", on).apply();
+            UiPrefs.sp(app).edit().putBoolean("float_stats", on).apply();
         } catch (Throwable unused) {
         }
-        if (statsBox != null) {
-            statsBox.setVisibility(on ? View.VISIBLE : View.GONE);
-            if (carIcon != null) {
-                carIcon.setVisibility(on ? View.GONE : View.VISIBLE);
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                boolean activeStats = statsOn();
+                if (statsBox != null) {
+                    statsBox.setVisibility(activeStats ? View.VISIBLE : View.GONE);
+                    if (carIcon != null) {
+                        carIcon.setVisibility(activeStats ? View.GONE : View.VISIBLE);
+                    }
+                    updateBubbleBackground();
+                    if (boxLp != null && rootBox != null && activeWm != null) {
+                        applyBoxSize();
+                        clampPositionAndUpdate();
+                    }
+                }
+                if (activeStats) {
+                    startStats();
+                } else {
+                    stopStats();
+                }
             }
-            if (boxLp != null && rootBox != null && wm != null) {
-                applyBoxSize();
-                clampPositionAndUpdate();
-            }
-        }
-        if (on) {
-            startStats();
-        } else {
-            stopStats();
-        }
+        });
     }
 
-    private static int sizeDp() {
-        float scale = percent() / 100.0f;
-        if (statsOn()) {
-            scale *= 1.32f;
+    public static String getActiveLayerName() {
+        if (rootBox != null) {
+            return usingAccessibilityLayer ? "无障碍高优悬浮层 (免权限)" : "标准应用悬浮层";
         }
-        return Math.round(scale * BASE_DP);
+        return FloatAccessibilityService.isRunning() ? "无障碍层就绪" : (hasOverlayOpPermission() ? "标准悬浮层就绪" : "等待授权");
+    }
+
+    private static int circleDiameterDp() {
+        float scale = percent() / 100.0f;
+        return Math.round(scale * (statsOn() ? STATS_CIRCLE_DP : BASE_ICON_DP));
+    }
+
+    private static int totalBoxWidthDp() {
+        float scale = percent() / 100.0f;
+        int w = circleDiameterDp();
+        if (navToolsActive) {
+            w += Math.round(NAV_EXT_W_DP * scale);
+        }
+        return w;
+    }
+
+    private static int totalBoxHeightDp() {
+        return circleDiameterDp();
     }
 
     static void setPercentFromApp(Context context, int percent) {
         app = context.getApplicationContext();
         setPercent(percent);
-        styleStatsLabel();
-        if (boxLp != null && rootBox != null && wm != null) {
-            applyBoxSize();
-            clampPositionAndUpdate();
-        }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                styleStatsLabel();
+                updateBubbleBackground();
+                if (boxLp != null && rootBox != null && activeWm != null) {
+                    applyBoxSize();
+                    clampPositionAndUpdate();
+                }
+            }
+        });
     }
 
     static int currentPercent() {
@@ -232,7 +341,13 @@ public class FloatBubble {
 
     private static int[] savedPos() {
         try {
-            SharedPreferences sp = app.getSharedPreferences(PREF_UI, 0);
+            SharedPreferences sp = UiPrefs.sp(app);
+            if (!sp.contains("float_x") && !sp.contains("float_y")) {
+                int[] scr = screenSize();
+                int defX = scr[0] > 0 ? Math.max(dp(16), scr[0] - dp(circleDiameterDp() + 22)) : dp(16);
+                int defY = scr[1] > 0 ? Math.max(dp(40), scr[1] - dp(circleDiameterDp() + 24)) : dp(300);
+                return new int[]{defX, defY};
+            }
             return new int[]{sp.getInt("float_x", dp(16)), sp.getInt("float_y", dp(300))};
         } catch (Throwable unused) {
             return new int[]{dp(16), dp(300)};
@@ -241,7 +356,7 @@ public class FloatBubble {
 
     private static void savePos(int x, int y) {
         try {
-            app.getSharedPreferences(PREF_UI, 0).edit()
+            UiPrefs.sp(app).edit()
                     .putInt("float_x", x)
                     .putInt("float_y", y)
                     .apply();
@@ -249,15 +364,22 @@ public class FloatBubble {
         }
     }
 
-    static boolean hasPermission() {
+    static boolean hasOverlayOpPermission() {
         try {
             if (Build.VERSION.SDK_INT >= 23) {
-                return Settings.canDrawOverlays(app);
+                return app != null && Settings.canDrawOverlays(app);
             }
             return true;
         } catch (Throwable unused) {
             return false;
         }
+    }
+
+    static boolean hasPermission() {
+        if (Build.VERSION.SDK_INT >= 22 && FloatAccessibilityService.isRunning()) {
+            return true;
+        }
+        return hasOverlayOpPermission();
     }
 
     static void requestPermission(Context context) {
@@ -267,81 +389,238 @@ public class FloatBubble {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);
         } catch (Throwable unused) {
-            toast(context, "请在设置中允许" + context.getPackageName() + "显示在上层，或用 adb 授权");
+            toast(context, "请在设置中允许显示在上层，或启用控制通道自动授权");
         }
     }
 
-    static void attach(Context context) {
-        app = context.getApplicationContext();
+    private static boolean shouldShowNow() {
+        if (navToolsActive) {
+            return true;
+        }
         if (!isEnabled()) {
+            return false;
+        }
+        return !mainActivityResumed || showInApp();
+    }
+
+    static void syncVisibilityForCurrentScreen() {
+        if (app == null) {
+            return;
+        }
+        if (shouldShowNow()) {
+            attach(app);
+        } else {
+            hide();
+        }
+    }
+
+    static void onAccessibilityConnected(final FloatAccessibilityService service) {
+        if (service != null) {
+            app = service.getApplicationContext();
+        }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!shouldShowNow()) {
+                    return;
+                }
+                // 若此前挂在普通层，升级重建到无障碍高优悬浮层
+                if (rootBox != null && !usingAccessibilityLayer) {
+                    removeViewImmediate();
+                }
+                showBubble();
+            }
+        });
+    }
+
+    static void onAccessibilityDisconnected() {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (usingAccessibilityLayer && rootBox != null) {
+                    removeViewImmediate();
+                    if (shouldShowNow() && hasOverlayOpPermission()) {
+                        showBubble();
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * 开机/唤醒多轮巡检调用：确保悬浮窗未被销毁、未因早期 0x0 屏幕尺寸偏移，且置顶于原厂车机桌面之上。
+     */
+    static void ensureOnTop(Context context, final boolean forceReattach) {
+        if (context != null) {
+            app = context.getApplicationContext();
+        }
+        if (!hasPermission()) {
+            return;
+        }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!shouldShowNow()) {
+                    return;
+                }
+                boolean detached = (rootBox != null && Build.VERSION.SDK_INT >= 19 && !rootBox.isAttachedToWindow());
+                boolean canUpgradeLayer = (!usingAccessibilityLayer && FloatAccessibilityService.isRunning());
+                if (rootBox == null || detached || canUpgradeLayer || forceReattach) {
+                    removeViewImmediate();
+                    showBubble();
+                } else {
+                    applyBoxSize();
+                    clampPositionAndUpdate();
+                }
+            }
+        });
+    }
+
+    static void attach(Context context) {
+        if (context != null) {
+            app = context.getApplicationContext();
+        }
+        if (!shouldShowNow()) {
             hide();
         } else if (!hasPermission()) {
-            Log.i(TAG, "悬浮球：缺少上层显示权限");
+            Log.i(TAG, "悬浮球：等待上层显示或无障碍权限");
         } else {
             ui.post(new Runnable() {
                 @Override
                 public void run() {
-                    showBubble();
+                    if (shouldShowNow()) {
+                        showBubble();
+                    }
                 }
             });
         }
     }
 
-    static void refresh() {
-        if (app == null) {
+    /**
+     * 从主界面跳往系统设置/应用管理/存储空间等无返回键页面时调用：
+     * 强制显示悬浮球并一体化展开右侧“◀ 返回 | ✕”胶囊。
+     */
+    static void showWithNavTools(Context context) {
+        if (context == null) {
             return;
         }
-        if (isEnabled()) {
-            attach(app);
-        } else {
-            hide();
+        app = context.getApplicationContext();
+        if (!hasPermission()) {
+            Log.i(TAG, "悬浮球：缺少上层显示权限");
+            return;
         }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                navToolsActive = true;
+                if (rootBox == null) {
+                    showBubble();
+                } else {
+                    updateBubbleBackground();
+                    applyBoxSize();
+                    clampPositionAndUpdate();
+                }
+            }
+        });
+    }
+
+    static void refresh() {
+        syncVisibilityForCurrentScreen();
     }
 
     static void setVisible(boolean visible) {
         if (visible) {
-            attach(app);
+            syncVisibilityForCurrentScreen();
         } else {
-            hide();
+            navToolsActive = false;
+            if (isEnabled() && mainActivityResumed && showInApp()) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (rootBox == null) {
+                            showBubble();
+                        } else {
+                            updateBubbleBackground();
+                            applyBoxSize();
+                            clampPositionAndUpdate();
+                        }
+                    }
+                });
+            } else {
+                hide();
+            }
         }
     }
 
     static void hide() {
+        navToolsActive = false;
         stopStats();
         ui.post(new Runnable() {
             @Override
             public void run() {
-                try {
-                    if (rootBox != null && wm != null) {
-                        wm.removeView(rootBox);
-                    }
-                } catch (Throwable unused) {
-                }
-                rootBox = null;
-                circle = null;
-                statsBox = null;
-                statL1 = null;
-                statL2 = null;
-                statL3 = null;
-                carIcon = null;
-                lockBadge = null;
+                removeViewImmediate();
             }
         });
+    }
+
+    private static void removeViewImmediate() {
+        stopStats();
+        try {
+            if (rootBox != null && activeWm != null) {
+                activeWm.removeView(rootBox);
+            }
+        } catch (Throwable unused) {
+        }
+        clearRefs();
+    }
+
+    private static void clearRefs() {
+        rootBox = null;
+        activeWm = null;
+        usingAccessibilityLayer = false;
+        circle = null;
+        navPill = null;
+        navBackText = null;
+        navBackIcon = null;
+        navCloseIcon = null;
+        statsBox = null;
+        statLine1 = null;
+        statLine2 = null;
+        statLine3 = null;
+        carIcon = null;
+        lockBadgeWrap = null;
+        lockBadge = null;
     }
 
     private static void showBubble() {
         if (rootBox != null) {
             return;
         }
-        try {
-            if (wm == null) {
-                wm = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
+        FloatAccessibilityService a11y = FloatAccessibilityService.getInstance();
+        if (Build.VERSION.SDK_INT >= 22 && a11y != null) {
+            if (tryAddBubbleWindow(a11y, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, true)) {
+                return;
             }
+        }
+        if (app != null && hasOverlayOpPermission()) {
+            tryAddBubbleWindow(app, TYPE_APP_OVERLAY, false);
+        }
+    }
+
+    private static boolean tryAddBubbleWindow(Context windowCtx, int windowType, boolean isA11y) {
+        try {
+            WindowManager targetWm = (WindowManager) windowCtx.getSystemService(Context.WINDOW_SERVICE);
+            if (targetWm == null) {
+                return false;
+            }
+            activeWm = targetWm;
+            usingAccessibilityLayer = isA11y;
             buildBox();
             boxLp = new WindowManager.LayoutParams();
-            boxLp.type = TYPE_OVERLAY;
+            boxLp.type = windowType;
             boxLp.format = PixelFormat.TRANSLUCENT;
             boxLp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                     | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
             boxLp.gravity = Gravity.TOP | Gravity.START;
             int[] pos = savedPos();
@@ -349,12 +628,25 @@ public class FloatBubble {
             boxLp.y = pos[1];
             applyBoxSize();
             clampPosition(boxLp);
-            wm.addView(rootBox, boxLp);
+            targetWm.addView(rootBox, boxLp);
+            applyAlpha();
             if (statsOn()) {
                 startStats();
             }
+            AppLog.i(app, "float: 悬浮球已挂载 (" + (isA11y ? "ACCESSIBILITY_OVERLAY" : "APP_OVERLAY")
+                    + " @ " + boxLp.x + "," + boxLp.y + ")");
+            return true;
         } catch (Throwable th) {
-            Log.i(TAG, "悬浮球创建失败: " + th);
+            Log.i(TAG, "悬浮球挂载失败(" + windowType + "): " + th);
+            clearRefs();
+            return false;
+        }
+    }
+
+    private static void applyAlpha() {
+        if (rootBox != null) {
+            float alpha = Math.max(0.35f, Math.min(1.0f, currentAlphaPercent() / 100.0f));
+            rootBox.setAlpha(alpha);
         }
     }
 
@@ -362,9 +654,8 @@ public class FloatBubble {
         if (boxLp == null) {
             return;
         }
-        int sizePx = dp(sizeDp());
-        boxLp.width = sizePx;
-        boxLp.height = sizePx;
+        boxLp.width = dp(totalBoxWidthDp());
+        boxLp.height = dp(totalBoxHeightDp());
         resizeChildren();
     }
 
@@ -372,8 +663,8 @@ public class FloatBubble {
         int[] screen = screenSize();
         int sw = screen[0];
         int sh = screen[1];
-        int w = lp.width > 0 ? lp.width : dp(sizeDp());
-        int h = lp.height > 0 ? lp.height : dp(sizeDp());
+        int w = lp.width > 0 ? lp.width : dp(totalBoxWidthDp());
+        int h = lp.height > 0 ? lp.height : dp(totalBoxHeightDp());
         if (lp.x < 0) {
             lp.x = 0;
         }
@@ -389,46 +680,103 @@ public class FloatBubble {
     }
 
     private static void clampPositionAndUpdate() {
-        if (rootBox == null || boxLp == null || wm == null) {
+        if (rootBox == null || boxLp == null || activeWm == null) {
             return;
         }
         clampPosition(boxLp);
         try {
-            wm.updateViewLayout(rootBox, boxLp);
+            activeWm.updateViewLayout(rootBox, boxLp);
         } catch (Throwable unused) {
         }
     }
 
-    private static void resizeChildren() {
-        int sizeDp = sizeDp();
+    private static void updateBubbleBackground() {
         if (circle == null) {
             return;
         }
+        float scale = percent() / 100.0f;
+        boolean stats = statsOn();
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                stats ? new int[]{0xEE141D2B, 0xEE0A0F18} : new int[]{0xEC1B283A, 0xEC0E1622}
+        );
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setStroke(Math.max(2, dpF(stats ? 1.6f : 1.8f)), stats ? 0xB8CBD5E1 : 0xAA3B82F6);
+        circle.setBackground(bg);
+
+        if (navPill != null) {
+            GradientDrawable pillBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0xEE162233, 0xEE0C1420}
+            );
+            pillBg.setShape(GradientDrawable.RECTANGLE);
+            pillBg.setCornerRadius(dp(Math.round(23 * scale)));
+            pillBg.setStroke(Math.max(2, dpF(1.5f)), 0x883B82F6);
+            navPill.setBackground(pillBg);
+        }
+    }
+
+    private static void resizeChildren() {
+        if (circle == null) {
+            return;
+        }
+        float scale = percent() / 100.0f;
+        int diaDp = circleDiameterDp();
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) circle.getLayoutParams();
-        lp.width = dp(sizeDp);
-        lp.height = dp(sizeDp);
+        lp.width = dp(diaDp);
+        lp.height = dp(diaDp);
         circle.setLayoutParams(lp);
 
-        boolean showStats = statsBox != null && statsBox.getVisibility() == View.VISIBLE;
+        boolean showStats = statsOn();
         if (carIcon != null) {
             FrameLayout.LayoutParams iconLp = (FrameLayout.LayoutParams) carIcon.getLayoutParams();
-            int margin = dp((int) (sizeDp * 0.18f));
+            int margin = dp((int) (diaDp * 0.24f));
             iconLp.setMargins(margin, margin, margin, margin);
             carIcon.setLayoutParams(iconLp);
             carIcon.setVisibility(showStats ? View.GONE : View.VISIBLE);
         }
         if (statsBox != null) {
-            int padH = dp((int) (sizeDp * 0.11f));
-            int padV = dp((int) (sizeDp * 0.14f));
-            statsBox.setPadding(padH, padV, padH, padV);
+            int pad = dp(Math.round(6 * scale));
+            statsBox.setPadding(pad, pad, pad, pad);
+            statsBox.setVisibility(showStats ? View.VISIBLE : View.GONE);
         }
-        if (lockBadge != null) {
-            FrameLayout.LayoutParams badgeLp = (FrameLayout.LayoutParams) lockBadge.getLayoutParams();
-            int badgeSize = dp((int) (sizeDp * 0.4f));
+        if (lockBadgeWrap != null) {
+            int badgeSize = dp(Math.round((showStats ? 16 : 19) * scale));
+            FrameLayout.LayoutParams badgeLp = (FrameLayout.LayoutParams) lockBadgeWrap.getLayoutParams();
             badgeLp.width = badgeSize;
             badgeLp.height = badgeSize;
             badgeLp.gravity = Gravity.BOTTOM | Gravity.END;
-            lockBadge.setLayoutParams(badgeLp);
+            badgeLp.rightMargin = dp(Math.round(2 * scale));
+            badgeLp.bottomMargin = dp(Math.round(2 * scale));
+            lockBadgeWrap.setLayoutParams(badgeLp);
+            if (lockBadge != null) {
+                int iconSize = Math.max(dp(9), Math.round(badgeSize * 0.56f));
+                lockBadge.setLayoutParams(new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
+            }
+        }
+        if (navPill != null) {
+            navPill.setVisibility(navToolsActive ? View.VISIBLE : View.GONE);
+            LinearLayout.LayoutParams pillLp = (LinearLayout.LayoutParams) navPill.getLayoutParams();
+            pillLp.width = dp(Math.round(NAV_PILL_W_DP * scale));
+            pillLp.height = dp(Math.round(NAV_PILL_H_DP * scale));
+            pillLp.leftMargin = dp(Math.round(6 * scale));
+            navPill.setLayoutParams(pillLp);
+
+            if (navBackText != null) {
+                navBackText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.0f * scale);
+            }
+            if (navBackIcon != null) {
+                int s = dp(Math.round(16 * scale));
+                LinearLayout.LayoutParams biLp = (LinearLayout.LayoutParams) navBackIcon.getLayoutParams();
+                biLp.width = s;
+                biLp.height = s;
+                biLp.rightMargin = dp(Math.round(2 * scale));
+                navBackIcon.setLayoutParams(biLp);
+            }
+            if (navCloseIcon != null) {
+                int s = dp(Math.round(14 * scale));
+                navCloseIcon.setLayoutParams(new LinearLayout.LayoutParams(s, s));
+            }
         }
     }
 
@@ -438,50 +786,115 @@ public class FloatBubble {
         rootBox.setGravity(Gravity.CENTER_VERTICAL);
 
         circle = new FrameLayout(app);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xCC1F272B);
-        bg.setStroke(dp(2), 0xCC3E495F);
-        circle.setBackground(bg);
-        circle.setAlpha(0.94f);
 
         carIcon = new ImageView(app);
-        carIcon.setImageResource(R.drawable.ic_car);
+        carIcon.setImageResource(R.drawable.ic_car_vector);
+        carIcon.setColorFilter(0xFFF1F5F9, PorterDuff.Mode.SRC_IN);
         carIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int margin = dp((int) (sizeDp() * 0.18f));
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(-1, -1);
-        iconLp.setMargins(margin, margin, margin, margin);
-        circle.addView(carIcon, iconLp);
+        circle.addView(carIcon, new FrameLayout.LayoutParams(-1, -1));
 
-        lockBadge = new ImageView(app);
-        lockBadge.setImageResource(R.drawable.ic_lock);
-        lockBadge.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int badgeSize = dp((int) (sizeDp() * 0.4f));
-        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(badgeSize, badgeSize);
-        badgeLp.gravity = Gravity.BOTTOM | Gravity.END;
-        circle.addView(lockBadge, badgeLp);
-        lockBadge.setVisibility(locked() ? View.VISIBLE : View.GONE);
-
-        rootBox.addView(circle, new LinearLayout.LayoutParams(dp(sizeDp()), dp(sizeDp())));
-
+        // 圆形三行居中性能监控 (CPU 44% / RAM 31% / 38°C)
         statsBox = new LinearLayout(app);
         statsBox.setOrientation(LinearLayout.VERTICAL);
         statsBox.setGravity(Gravity.CENTER);
-        statL1 = makeStatLine("CPU --");
-        statL2 = makeStatLine("运存 --");
-        statL3 = makeStatLine("--℃");
-        statsBox.addView(statL1, new LinearLayout.LayoutParams(-1, 0, 1.0f));
-        statsBox.addView(statL2, new LinearLayout.LayoutParams(-1, 0, 1.0f));
-        statsBox.addView(statL3, new LinearLayout.LayoutParams(-1, 0, 1.0f));
+
+        statLine1 = makeCenteredStatLine("CPU --", COLOR_VALUE_NORMAL);
+        statLine2 = makeCenteredStatLine("RAM --", COLOR_VALUE_NORMAL);
+        statLine3 = makeCenteredStatLine("--°C", COLOR_TEMP_MUTED);
         styleStatsLabel();
 
         FrameLayout.LayoutParams statsLp = new FrameLayout.LayoutParams(-1, -1);
         statsLp.gravity = Gravity.CENTER;
         circle.addView(statsBox, statsLp);
 
-        boolean showStats = statsOn();
-        statsBox.setVisibility(showStats ? View.VISIBLE : View.GONE);
-        carIcon.setVisibility(showStats ? View.GONE : View.VISIBLE);
+        lockBadgeWrap = new FrameLayout(app);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.OVAL);
+        badgeBg.setColor(0xEE0F172A);
+        badgeBg.setStroke(Math.max(1, dpF(1.0f)), 0xBB64748B);
+        lockBadgeWrap.setBackground(badgeBg);
+
+        lockBadge = new ImageView(app);
+        lockBadge.setImageResource(R.drawable.ic_lock_vector);
+        lockBadge.setColorFilter(0xFFE2E8F0, PorterDuff.Mode.SRC_IN);
+        lockBadge.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        lockBadgeWrap.addView(lockBadge, new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER));
+        lockBadgeWrap.setVisibility(locked() ? View.VISIBLE : View.GONE);
+
+        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(dp(18), dp(18));
+        badgeLp.gravity = Gravity.BOTTOM | Gravity.END;
+        circle.addView(lockBadgeWrap, badgeLp);
+
+        int dia = dp(circleDiameterDp());
+        rootBox.addView(circle, new LinearLayout.LayoutParams(dia, dia));
+
+        // 一体化扩展“◀ 返回 | ✕”胶囊（仅在系统设置等无返回键页面展开）
+        navPill = new LinearLayout(app);
+        navPill.setOrientation(LinearLayout.HORIZONTAL);
+        navPill.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout backBtn = new LinearLayout(app);
+        backBtn.setOrientation(LinearLayout.HORIZONTAL);
+        backBtn.setGravity(Gravity.CENTER);
+        backBtn.setBackground(makePillRipple(dp(20)));
+        backBtn.setClickable(true);
+        backBtn.setFocusable(true);
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                performBackKey();
+            }
+        });
+
+        navBackIcon = new ImageView(app);
+        navBackIcon.setImageResource(R.drawable.ic_arrow_back);
+        navBackIcon.setColorFilter(0xFFF1F5F9, PorterDuff.Mode.SRC_IN);
+        navBackIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        biLp.rightMargin = dp(2);
+        backBtn.addView(navBackIcon, biLp);
+
+        navBackText = new TextView(app);
+        navBackText.setText("返回");
+        navBackText.setTextColor(0xFFF1F5F9);
+        navBackText.setTypeface(Typeface.DEFAULT_BOLD);
+        navBackText.setIncludeFontPadding(false);
+        navBackText.setSingleLine(true);
+        backBtn.addView(navBackText, new LinearLayout.LayoutParams(-2, -2));
+
+        navPill.addView(backBtn, new LinearLayout.LayoutParams(0, -1, 1.0f));
+
+        View div = new View(app);
+        div.setBackgroundColor(0x26FFFFFF);
+        navPill.addView(div, new LinearLayout.LayoutParams(1, dp(22)));
+
+        LinearLayout closeBtn = new LinearLayout(app);
+        closeBtn.setOrientation(LinearLayout.HORIZONTAL);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setBackground(makePillRipple(dp(20)));
+        closeBtn.setClickable(true);
+        closeBtn.setFocusable(true);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                collapseNavTools();
+            }
+        });
+
+        navCloseIcon = new ImageView(app);
+        navCloseIcon.setImageResource(R.drawable.ic_close);
+        navCloseIcon.setColorFilter(0xFF94A3B8, PorterDuff.Mode.SRC_IN);
+        navCloseIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        closeBtn.addView(navCloseIcon, new LinearLayout.LayoutParams(dp(14), dp(14)));
+
+        navPill.addView(closeBtn, new LinearLayout.LayoutParams(dp(28), -1));
+
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(dp(NAV_PILL_W_DP), dp(NAV_PILL_H_DP));
+        navLp.leftMargin = dp(6);
+        rootBox.addView(navPill, navLp);
+
+        updateBubbleBackground();
+        resizeChildren();
 
         circle.setOnTouchListener(new View.OnTouchListener() {
             private float downX;
@@ -536,19 +949,91 @@ public class FloatBubble {
         });
     }
 
+    private static void collapseNavTools() {
+        navToolsActive = false;
+        if (!shouldShowNow()) {
+            hide();
+            return;
+        }
+        if (boxLp != null) {
+            int[] pos = savedPos();
+            boxLp.x = pos[0];
+            boxLp.y = pos[1];
+            applyBoxSize();
+            clampPositionAndUpdate();
+        }
+    }
+
+    private static void performBackKey() {
+        // 1. 优先走无障碍原生全局返回，零延迟且无需启动外部 shell
+        FloatAccessibilityService a11y = FloatAccessibilityService.getInstance();
+        if (a11y != null && a11y.performBackAction()) {
+            return;
+        }
+        // 2. 回退控制通道 input keyevent 4
+        final Context ctx = app;
+        Handler h = getStatsHandler();
+        if (h == null) {
+            return;
+        }
+        h.post(new Runnable() {
+            @Override
+            public void run() {
+                final boolean ok = AppControl.channelReady() && AppControl.exec("input keyevent 4");
+                if (!ok && ctx != null) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast(ctx, "无全局返回权限（点击左侧悬浮球可回设置首页）");
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private static Drawable makePillRipple(int radiusPx) {
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadius(radiusPx);
+        GradientDrawable transparent = new GradientDrawable();
+        transparent.setColor(0x00000000);
+        if (Build.VERSION.SDK_INT >= 21) {
+            return new RippleDrawable(ColorStateList.valueOf(0x3860A5FA), transparent, mask);
+        }
+        return transparent;
+    }
+
+    private static TextView makeCenteredStatLine(String defaultText, int color) {
+        TextView tv = new TextView(app);
+        tv.setText(defaultText);
+        tv.setTextColor(color);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setIncludeFontPadding(false);
+        tv.setSingleLine(true);
+        tv.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(1);
+        lp.bottomMargin = dp(1);
+        statsBox.addView(tv, lp);
+        return tv;
+    }
+
     private static void styleStatsLabel() {
         if (statsBox == null) {
             return;
         }
         float scale = percent() / 100.0f;
-        TextView[] lines = {statL1, statL2, statL3};
-        for (TextView tv : lines) {
-            if (tv != null) {
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.0f * scale);
-                tv.setGravity(Gravity.CENTER);
-                tv.setIncludeFontPadding(false);
-                tv.setBackground(null);
-            }
+        float mainSp = 10.5f * scale;
+        float subSp = 10.2f * scale;
+        if (statLine1 != null) {
+            statLine1.setTextSize(TypedValue.COMPLEX_UNIT_SP, mainSp);
+        }
+        if (statLine2 != null) {
+            statLine2.setTextSize(TypedValue.COMPLEX_UNIT_SP, mainSp);
+        }
+        if (statLine3 != null) {
+            statLine3.setTextSize(TypedValue.COMPLEX_UNIT_SP, subSp);
         }
     }
 
@@ -556,7 +1041,7 @@ public class FloatBubble {
         Handler h = getStatsHandler();
         if (h != null && statsBox != null) {
             h.removeCallbacks(statsTick);
-            h.postDelayed(statsTick, 150L);
+            h.postDelayed(statsTick, 120L);
         }
     }
 
@@ -566,28 +1051,12 @@ public class FloatBubble {
         }
     }
 
-    private static TextView makeStatLine(String text) {
-        TextView tv = new TextView(app);
-        tv.setText(text);
-        tv.setTextColor(0xFFE6EEF7);
-        tv.setIncludeFontPadding(false);
-        tv.setGravity(Gravity.CENTER);
-        tv.setSingleLine(true);
-        return tv;
-    }
-
-    private static void setStatLine(TextView tv, String prefix, String value) {
+    private static void updateStatLine(TextView tv, String text, boolean warn) {
         if (tv == null) {
             return;
         }
-        int num = digits(value);
-        SpannableStringBuilder ssb = new SpannableStringBuilder(prefix + value);
-        if (num >= 80) {
-            ssb.setSpan(new ForegroundColorSpan(COLOR_WARN_RED),
-                    prefix.length(), prefix.length() + value.length(),
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
-        tv.setText(ssb);
+        tv.setText(text);
+        tv.setTextColor(warn ? COLOR_WARN_RED : (tv == statLine3 ? COLOR_TEMP_MUTED : COLOR_VALUE_NORMAL));
     }
 
     private static int digits(String s) {
@@ -633,12 +1102,12 @@ public class FloatBubble {
             }
             if (cpuMode == 2) {
                 int v = loadCpu();
-                return v < 0 ? "--" : ("≈" + v + "%");
+                return v < 0 ? "--" : (v + "%");
             }
             if (cpuMode == 3) {
                 int v = selfCpu();
                 if (v >= 0) {
-                    return "≈" + v + "%";
+                    return v + "%";
                 }
             }
             return "--";
@@ -770,29 +1239,29 @@ public class FloatBubble {
                 }
             }
             if (tempFile == null) {
-                return "--";
+                return "--°C";
             }
             try (BufferedReader br = new BufferedReader(new FileReader(tempFile))) {
                 String line = br.readLine();
                 if (line == null) {
-                    return "--";
+                    return "--°C";
                 }
                 int raw = Integer.parseInt(line.trim());
                 float celsius = raw > 1000 ? raw / 1000.0f : raw;
                 if (celsius > 0.0f && celsius <= 150.0f) {
-                    return Math.round(celsius) + "℃";
+                    return Math.round(celsius) + "°C";
                 }
             }
         } catch (Throwable unused) {
         }
-        return "--";
+        return "--°C";
     }
 
     private static int[] screenSize() {
         try {
-            if (wm == null) {
-                wm = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
-            }
+            WindowManager wm = activeWm != null
+                    ? activeWm
+                    : (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
             DisplayMetrics dm = new DisplayMetrics();
             wm.getDefaultDisplay().getMetrics(dm);
             return new int[]{dm.widthPixels, dm.heightPixels};
@@ -805,6 +1274,7 @@ public class FloatBubble {
         try {
             Intent intent = new Intent();
             intent.setClassName(app.getPackageName(), MainActivity.class.getName());
+            intent.putExtra("skip_auto_jump", true);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             app.startActivity(intent);
             return;
@@ -813,6 +1283,7 @@ public class FloatBubble {
         try {
             Intent launch = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
             if (launch != null) {
+                launch.putExtra("skip_auto_jump", true);
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                 app.startActivity(launch);
             }
@@ -828,6 +1299,11 @@ public class FloatBubble {
     }
 
     private static int dp(int dp) {
+        float density = app == null ? 1.0f : app.getResources().getDisplayMetrics().density;
+        return Math.round(dp * density);
+    }
+
+    private static int dpF(float dp) {
         float density = app == null ? 1.0f : app.getResources().getDisplayMetrics().density;
         return Math.round(dp * density);
     }

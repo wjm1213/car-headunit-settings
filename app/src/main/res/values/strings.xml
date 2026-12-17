@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">车机设置</string>
+    <string name="accessibility_desc">用于车机开机与休眠唤醒后自动挂载桌面悬浮球、响应全局返回键及拉起自启动应用（零后台耗电，不读取任何屏幕隐私）</string>
 </resources>

@@ -4,14 +4,27 @@
 
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
 
-    <!-- Android 11+ 包可见性声明，便于将来升级 targetSdk 时仍能查询车机应用状态 -->
+    <!-- Android 11+ 包可见性声明：支持查询预装应用、桌面启动器、工程模式与全部车载应用 -->
     <queries>
         <package android:name="com.gtmc.app.fengyunyx.b819" />
         <package android:name="com.autonavi.amapauto" />
         <package android:name="com.tencent.wecarnavi" />
         <package android:name="com.tencent.wecarspeech" />
         <package android:name="com.tencent.wecarflow" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
     </queries>
 
     <application
@@ -22,6 +35,7 @@
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboardHidden|orientation|screenLayout|screenSize"
+            android:directBootAware="true"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
@@ -30,14 +44,38 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".KeepAliveService"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="false" />
+
+        <service
+            android:name=".FloatAccessibilityService"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_float" />
+        </service>
+
         <receiver
             android:name=".BootReceiver"
+            android:directBootAware="true"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>
