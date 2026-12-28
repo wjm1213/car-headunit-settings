@@ -140,8 +140,8 @@ public class MainActivity extends Activity {
     private static final float HEADER_H = 22.0f;
     private static final float HEADER_GAP = 8.0f;
     private static final float QUICK_ROW_H = 80.0f;
-    private static final float MID_BLOCK_H = 216.0f;
-    private static final float BOTTOM_BLOCK_H = 212.0f;
+    private static final float MID_BLOCK_H = 232.0f;
+    private static final float BOTTOM_BLOCK_H = 196.0f;
     private static final float SECTION_GAP = 14.0f;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -169,6 +169,8 @@ public class MainActivity extends Activity {
     private TextView autostartSubTv;
     private TextView floatTagTv;
     private TextView floatSubTv;
+    private TextView homeCardTagTv;
+    private TextView homeCardSubTv;
     private TextView logContentTv;
     private ScrollView logScrollView;
 
@@ -769,7 +771,7 @@ public class MainActivity extends Activity {
 
         col.addView(makeSectionHeader("应用与悬浮", COLOR_AMBER, null),
                 makeMarginLp(-1, px(HEADER_H), 0, 0, 0, px(HEADER_GAP)));
-        col.addView(buildAppAndFloatSection(), makeMarginLp(-1, px(224.0f), 0, 0, 0, px(14.0f)));
+        col.addView(buildAppAndFloatSection(), makeMarginLp(-1, px(264.0f), 0, 0, 0, px(14.0f)));
 
         col.addView(makeSectionHeader("调试通道", COLOR_BLUE, null),
                 makeMarginLp(-1, px(HEADER_H), 0, 0, 0, px(HEADER_GAP)));
@@ -901,7 +903,21 @@ public class MainActivity extends Activity {
                 });
         floatTagTv = floatRefs[0];
         floatSubTv = floatRefs[1];
-        box.addView(floatRow, makeWeightLp(-1, 0, 1.0f, 0, 0, 0, 0));
+        box.addView(floatRow, makeWeightLp(-1, 0, 1.0f, 0, 0, 0, px(8.0f)));
+
+        // 行 4：桌面卡片（丰云→CarPlay / 爱趣听→CarPlay音乐 + 媒体桥接检测）
+        TextView[] hcRefs = new TextView[2];
+        LinearLayout hcRow = makeWideChevronCard(
+                R.drawable.ic_desktop, 0xFF67E8F9, "桌面卡片", "检测中...", "原厂双卡片替换与媒体桥接",
+                hcRefs, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openHomeCardModal();
+                    }
+                });
+        homeCardTagTv = hcRefs[0];
+        homeCardSubTv = hcRefs[1];
+        box.addView(hcRow, makeWeightLp(-1, 0, 1.0f, 0, 0, 0, 0));
 
         return box;
     }
@@ -1657,6 +1673,10 @@ public class MainActivity extends Activity {
                 final int curAudioSrc = mcOk ? PioneerRadioBridge.getCurSource() : -1;
                 final int effFmId = PioneerRadioBridge.resolveEffectiveFmSourceId(appCtx);
 
+                final boolean homeCardMounted = HomeCardMod.isMounted();
+                final boolean homeCardBoot = UiPrefs.isHomeCardBoot(appCtx);
+                final int bridgeSt = HomeCardMod.getBridgeStatus(appCtx);
+
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -1798,6 +1818,23 @@ public class MainActivity extends Activity {
 
                         if (hwSummarySubTv != null) {
                             hwSummarySubTv.setText(hwSummary);
+                        }
+
+                        // 桌面双卡片状态
+                        if (homeCardTagTv != null) {
+                            if (homeCardMounted) {
+                                homeCardTagTv.setText(homeCardBoot ? "已替换·自启" : "已替换");
+                                homeCardTagTv.setTextColor(COLOR_GREEN_LIGHT);
+                            } else {
+                                homeCardTagTv.setText(homeCardBoot ? "原厂·待自启" : "原厂样式");
+                                homeCardTagTv.setTextColor(COLOR_TEXT_MUTED);
+                            }
+                        }
+                        if (homeCardSubTv != null) {
+                            homeCardSubTv.setText((homeCardMounted ? "双卡片挂载中 · " : "点击切换 CarPlay 双卡片 · ")
+                                    + HomeCardMod.getBridgeStatusLabel(bridgeSt));
+                            homeCardSubTv.setTextColor((homeCardMounted || bridgeSt == HomeCardMod.BRIDGE_READY)
+                                    ? COLOR_GREEN_LIGHT : COLOR_TEXT_SECONDARY);
                         }
                     }
                 });
@@ -2271,6 +2308,7 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 final boolean ready = AppControl.channelReady();
+                final int bridgeSt = HomeCardMod.getBridgeStatus(getApplicationContext());
                 final int[] st = new int[CTRL_PKGS.length];
                 for (int i = 0; i < CTRL_PKGS.length; i++) {
                     st[i] = AppControl.state(getApplicationContext(), CTRL_PKGS[i]);
@@ -2283,6 +2321,8 @@ public class MainActivity extends Activity {
                             if (switches[i] == null || subs[i] == null) {
                                 continue;
                             }
+                            boolean isBridgeRow = HomeCardMod.WECARFLOW_PKG.equals(CTRL_PKGS[i])
+                                    && (bridgeSt == HomeCardMod.BRIDGE_READY || bridgeSt == HomeCardMod.BRIDGE_DISABLED);
                             boolean en = (st[i] == AppControl.STATE_ENABLED);
                             switches[i].setCheckedSilently(en);
                             switches[i].setEnabled(ready && st[i] != AppControl.STATE_MISSING);
@@ -2290,10 +2330,14 @@ public class MainActivity extends Activity {
                                 subs[i].setText("未安装 · " + CTRL_PKGS[i]);
                                 subs[i].setTextColor(COLOR_TEXT_MUTED);
                             } else if (en) {
-                                subs[i].setText("当前状态：已启用 (开关关闭即可冻结停用)");
+                                subs[i].setText(isBridgeRow
+                                        ? "爱趣听 (CarPlay 媒体桥接) · 已启用，请勿停用"
+                                        : "当前状态：已启用 (开关关闭即可冻结停用)");
                                 subs[i].setTextColor(COLOR_GREEN_LIGHT);
                             } else {
-                                subs[i].setText("当前状态：已停用");
+                                subs[i].setText(isBridgeRow
+                                        ? "爱趣听 (CarPlay 媒体桥接) · 已停用，建议开启"
+                                        : "当前状态：已停用");
                                 subs[i].setTextColor(COLOR_CORAL);
                             }
                         }
@@ -2665,6 +2709,125 @@ public class MainActivity extends Activity {
         row.addView(tb, new LinearLayout.LayoutParams(0, -2, 1.0f));
         row.addView(sw, new LinearLayout.LayoutParams(px(46.0f), px(26.0f)));
         return row;
+    }
+
+    // ==================== 弹窗 5.5：桌面双卡片替换与 CarPlay 媒体桥接 ====================
+
+    private void openHomeCardModal() {
+        dismissOverlay();
+        FrameLayout overlay = createModalOverlay();
+        final LinearLayout card = createModalCard(px(620.0f));
+
+        final boolean mountedNow = HomeCardMod.isMounted();
+        final int bridgeSt = HomeCardMod.getBridgeStatus(this);
+        final String statusLine = "挂载状态：" + (mountedNow ? "已替换 (内存挂载)" : "原厂样式")
+                + "  |  媒体桥接：" + HomeCardMod.getBridgeStatusLabel(bridgeSt);
+
+        card.addView(makeModalTitle("原厂桌面卡片美化", statusLine),
+                makeMarginLp(-1, -2, 0, 0, 0, px(12.0f)));
+
+        final PillSwitch fySw = new PillSwitch(this);
+        fySw.setCheckedSilently(UiPrefs.isHomeCardFengyun(this));
+        fySw.setOnCheckedChangeListener(new PillSwitch.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(PillSwitch view, boolean isChecked) {
+                UiPrefs.sp(MainActivity.this).edit().putBoolean("home_card_fengyun", isChecked).apply();
+            }
+        });
+        card.addView(makeModalSwitchRow(
+                "下方卡片：丰云悦享 → Apple CarPlay",
+                "替换原厂丰云底图/Logo 并隐藏空白驾驶评分圆环（点击直达 CarPlay）", fySw),
+                makeMarginLp(-1, px(60.0f), 0, 0, 0, px(8.0f)));
+
+        final PillSwitch iqtSw = new PillSwitch(this);
+        iqtSw.setCheckedSilently(UiPrefs.isHomeCardIqt(this));
+        iqtSw.setOnCheckedChangeListener(new PillSwitch.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(PillSwitch view, boolean isChecked) {
+                UiPrefs.sp(MainActivity.this).edit().putBoolean("home_card_iqt", isChecked).apply();
+            }
+        });
+        card.addView(makeModalSwitchRow(
+                "上方卡片：爱趣听 → CarPlay 音乐",
+                "保留唱片与上/下一曲、播放键；安装桥接包后显示 CarPlay 实时歌名", iqtSw),
+                makeMarginLp(-1, px(60.0f), 0, 0, 0, px(8.0f)));
+
+        final PillSwitch bootSw = new PillSwitch(this);
+        bootSw.setCheckedSilently(UiPrefs.isHomeCardBoot(this));
+        bootSw.setOnCheckedChangeListener(new PillSwitch.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(PillSwitch view, boolean isChecked) {
+                UiPrefs.sp(MainActivity.this).edit().putBoolean("home_card_boot", isChecked).apply();
+                KeepAliveService.sync(MainActivity.this);
+                AppLog.i(MainActivity.this, "home_card: 开机自动应用卡片替换已设为 " + isChecked);
+                refreshAllDashboardAsync();
+            }
+        });
+        card.addView(makeModalSwitchRow(
+                "开机自动应用卡片替换",
+                "冷启动通道就绪后自动 mount --bind，不改 /system、不触发 dm-verity", bootSw),
+                makeMarginLp(-1, px(60.0f), 0, 0, 0, px(12.0f)));
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        btnRow.addView(makePanelButton("立即应用替换", 0xFFFFFFFF, 0xCC16A34A, 0x994ADE80,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        final boolean enFy = UiPrefs.isHomeCardFengyun(MainActivity.this);
+                        final boolean enIqt = UiPrefs.isHomeCardIqt(MainActivity.this);
+                        toast(enFy || enIqt ? "正在打包并挂载桌面卡片，请稍候..." : "未勾选卡片，将恢复原厂样式...");
+                        dismissOverlay();
+                        bgExecutor.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                final boolean ok = HomeCardMod.apply(getApplicationContext(), enFy, enIqt, true);
+                                handler.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        toast(ok ? "桌面卡片已应用并刷新原厂桌面" : "应用失败，请查看底部日志");
+                                        refreshAllDashboardAsync();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                }), makeWeightLp(0, px(48.0f), 1.0f, 0, 0, px(8.0f), 0));
+
+        btnRow.addView(makePanelButton("恢复原厂样式", COLOR_TEXT_PRIMARY, 0x22EF4444, 0x55EF4444,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        toast("正在卸载挂载并恢复原厂桌面...");
+                        dismissOverlay();
+                        bgExecutor.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                final boolean ok = HomeCardMod.revert(getApplicationContext(), true);
+                                handler.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        toast(ok ? "已恢复原厂桌面样式" : "还原失败，请查看底部日志");
+                                        refreshAllDashboardAsync();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                }), makeWeightLp(0, px(48.0f), 1.0f, 0, 0, 0, 0));
+
+        card.addView(btnRow, makeMarginLp(-1, -2, 0, 0, 0, px(8.0f)));
+
+        card.addView(makePanelButton("关闭", COLOR_TEXT_SECONDARY, 0x1AFFFFFF, 0x2EFFFFFF,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        dismissOverlay();
+                    }
+                }), makeMarginLp(-1, px(44.0f), 0, 0, 0, 0));
+
+        showModal(overlay, card);
     }
 
     // ==================== 弹窗 6：原生桌面启动器选择 ====================

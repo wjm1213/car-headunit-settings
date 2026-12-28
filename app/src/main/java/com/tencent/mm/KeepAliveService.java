@@ -228,7 +228,8 @@ public class KeepAliveService extends Service {
         bootHardwareTasksExecuted = true;
         final boolean autoWirelessAdb = UiPrefs.isWirelessAdbBoot(appCtx);
         final boolean autoUsbAdb = UiPrefs.isUsbAdbBoot(appCtx);
-        if (!autoWirelessAdb && !autoUsbAdb) {
+        final boolean autoHomeCard = UiPrefs.isHomeCardBoot(appCtx);
+        if (!autoWirelessAdb && !autoUsbAdb && !autoHomeCard) {
             return;
         }
         worker.execute(new Runnable() {
@@ -247,8 +248,16 @@ public class KeepAliveService extends Service {
                     }
                 }
                 if (!AppControl.channelReady()) {
-                    AppLog.i(appCtx, "adb_autostart: 控制通道未就绪，跳过 ADB 自启");
+                    AppLog.i(appCtx, "adb_autostart: 控制通道未就绪，跳过开机底层自启");
                     return;
+                }
+                // 优先在拉起自启动 App 之前挂载桌面双卡片并刷新原厂桌面，同时启用 CarPlay 前台防覆盖守护
+                if (autoHomeCard) {
+                    HomeCardMod.apply(appCtx,
+                            UiPrefs.isHomeCardFengyun(appCtx),
+                            UiPrefs.isHomeCardIqt(appCtx),
+                            true,
+                            true);
                 }
                 if (autoUsbAdb) {
                     AppControl.setUsbAdbEnabled(appCtx, true);

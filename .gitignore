@@ -9,3 +9,5 @@
 /app/build/generated
 *.jks
 *.keystore
+build_cli/
+*.idsig

@@ -156,10 +156,35 @@ public final class UiPrefs {
         }
     }
 
+    public static boolean isHomeCardBoot(Context context) {
+        try {
+            return sp(context).getBoolean("home_card_boot", false);
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
+    public static boolean isHomeCardFengyun(Context context) {
+        try {
+            return sp(context).getBoolean("home_card_fengyun", true);
+        } catch (Throwable unused) {
+            return true;
+        }
+    }
+
+    public static boolean isHomeCardIqt(Context context) {
+        try {
+            return sp(context).getBoolean("home_card_iqt", true);
+        } catch (Throwable unused) {
+            return true;
+        }
+    }
+
     public static boolean needBackgroundDaemon(Context context) {
         return isFloatOn(context)
                 || isBootStart(context)
                 || isWirelessAdbBoot(context)
-                || isUsbAdbBoot(context);
+                || isUsbAdbBoot(context)
+                || isHomeCardBoot(context);
     }
 }

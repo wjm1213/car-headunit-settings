@@ -2,7 +2,12 @@
 
 轻量级先锋/丰田 Android 车机仪表盘控制与增强工具（纯原生 Android SDK 实现，零第三方依赖）。
 
-## 主要功能 (v6.6)
+## 主要功能 (v6.7)
+
+- **原厂桌面双卡片安全替换 + WeCarFlow 媒体桥接**（`HomeCardMod` + `wecarflow-bridge/`）：
+  - 仅在 `assets/home_card_mod/` 内置 20 张轻量 PNG / `.9.png` 替换切图（覆盖默认与红色主题的常规版 / 813B 版），首次应用时读取本机 `/system/app/home/home.apk` 与 `home_theme_Red.apk` 本地动态打补丁并缓存至 `/data/local/tmp/carplay_card_mod/`，通过内存 `mount --bind` 生效，**不写 `/system`、不触发 `dm-verity`**，支持开机自动应用与一键卸载还原
+  - **下方丰云悦享卡片 → Apple CarPlay** 入口卡片（隐藏空白驾驶评分圆环）；**上方爱趣听卡片 → CarPlay 音乐**（保留原厂唱片与上/下一曲、播放键）
+  - 配套轻量化 `wecarflow-bridge/` 子工程（`com.tencent.wecarflow`，仅 `16 KB`），实现原厂 `FlowPlayControl` Messenger 协议，对接 `OpenCamryPlay` 实时显示歌名/播放状态并转发播放、暂停、切歌指令
 
 - **先锋原厂物理广播切源 + 401 音频焦点协同**（`PioneerRadioBridge`）：
   - 反射对接 `jp.pioneer.ceam.MediaManager.MediaController.getInstance()`，实时读取 `getCurSource(1)` 并调用 `change2Source(1, fmSourceId)` 直接切换底层硬件广播音源（无需跳离导航/地图画面，也支持勾选切广播后自动退回上一界面或同步打开收音机画面）
@@ -26,5 +31,6 @@
 
 ## 编译说明
 
-使用 Android Studio 打开本工程即可编译，或直接运行构建脚本打包 APK。
-成品 APK 位于 `app/build/outputs/apk/release/`。
+使用 Android Studio 打开本工程即可编译，或直接运行构建脚本打包 APK（支持通过 `KEYSTORE_PATH` / `KEYSTORE_TYPE` / `KEYSTORE_PASS` / `KEY_ALIAS` / `KEY_PASS` 环境变量传入正式签名）：
+- 主应用：`bash build_apk.sh`（输出至 `app/build/outputs/apk/release/`）
+- 媒体桥接包：`bash wecarflow-bridge/build_bridge_apk.sh`（输出至 `wecarflow-bridge/wecarflow-carplay-bridge.apk`）
