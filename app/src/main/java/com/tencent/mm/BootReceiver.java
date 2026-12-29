@@ -16,6 +16,8 @@ public class BootReceiver extends BroadcastReceiver {
     private static final String ACTION_LOCKED_BOOT = "android.intent.action.LOCKED_BOOT_COMPLETED";
     private static final String ACTION_QUICKBOOT_1 = "android.intent.action.QUICKBOOT_POWERON";
     private static final String ACTION_QUICKBOOT_2 = "com.htc.intent.action.QUICKBOOT_POWERON";
+    private static final String ACTION_WECARFLOW_STARTED = "com.tencent.wecarflow.MEDIA_SERVICE_STARTED";
+    private static final String ACTION_CARPLAY_MEDIA_STATE = "com.opencamry.carplay.ACTION_MEDIA_STATE";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -26,6 +28,25 @@ public class BootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             AppLog.i(context, "pkg: 检测到覆盖升级，自动同步后台守护");
             KeepAliveService.sync(context);
+            return;
+        }
+        boolean isBridgeWake = ACTION_WECARFLOW_STARTED.equals(action)
+                || ACTION_CARPLAY_MEDIA_STATE.equals(action);
+        if (isBridgeWake) {
+            if (!UiPrefs.needBackgroundDaemon(context)) {
+                return;
+            }
+            if (KeepAliveService.isBootWakeHandled()
+                    && (!UiPrefs.isHomeCardBoot(context) || HomeCardMod.isFullyMounted())) {
+                return;
+            }
+            AppLog.i(context, "boot_recv: 桥接/CarPlay 唤醒 (" + action
+                    + ", uptime=" + SystemClock.elapsedRealtime() + "ms)");
+            try {
+                KeepAliveService.startFromBoot(context, UiPrefs.isBootStart(context));
+            } catch (Throwable th) {
+                Log.w(TAG, "桥接唤醒守护服务失败: " + th);
+            }
             return;
         }
         if (!ACTION_LOCKED_BOOT.equals(action)

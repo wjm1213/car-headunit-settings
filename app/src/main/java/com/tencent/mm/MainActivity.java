@@ -287,7 +287,15 @@ public class MainActivity extends Activity {
             Context appCtx = getApplicationContext();
             FloatBubble.app = appCtx;
             AppLog.ensureLoaded(appCtx);
-            AppLog.i(appCtx, "ui: 打开车机设置 v6.6 (uptime=" + SystemClock.elapsedRealtime() + "ms)");
+            String logVer = "6.9";
+            try {
+                String pv = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                if (pv != null && !pv.isEmpty()) {
+                    logVer = pv;
+                }
+            } catch (Throwable unused) {
+            }
+            AppLog.i(appCtx, "ui: 打开车机设置 v" + logVer + " (uptime=" + SystemClock.elapsedRealtime() + "ms)");
             buildUi();
             if (UiPrefs.needBackgroundDaemon(this)) {
                 KeepAliveService.sync(this);
@@ -651,7 +659,7 @@ public class MainActivity extends Activity {
         countLp.rightMargin = px(10.0f);
         rightRow.addView(countLabel, countLp);
 
-        String versionName = "6.6";
+        String versionName = "6.9";
         try {
             String pkgVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
             if (pkgVer != null && !pkgVer.isEmpty()) {
@@ -2756,8 +2764,23 @@ public class MainActivity extends Activity {
         bootSw.setCheckedSilently(UiPrefs.isHomeCardBoot(this));
         bootSw.setOnCheckedChangeListener(new PillSwitch.OnCheckedChangeListener() {
             @Override
-            public void onCheckedChanged(PillSwitch view, boolean isChecked) {
+            public void onCheckedChanged(PillSwitch view, final boolean isChecked) {
                 UiPrefs.sp(MainActivity.this).edit().putBoolean("home_card_boot", isChecked).apply();
+                if (isChecked) {
+                    KeepAliveService.resetHomeCardBootState();
+                    bgExecutor.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            AppControl.ensureSystemPrivileges(getApplicationContext(), true);
+                            handler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    refreshAllDashboardAsync();
+                                }
+                            });
+                        }
+                    });
+                }
                 KeepAliveService.sync(MainActivity.this);
                 AppLog.i(MainActivity.this, "home_card: 开机自动应用卡片替换已设为 " + isChecked);
                 refreshAllDashboardAsync();
@@ -2805,6 +2828,9 @@ public class MainActivity extends Activity {
                             @Override
                             public void run() {
                                 final boolean ok = HomeCardMod.revert(getApplicationContext(), true);
+                                if (ok) {
+                                    KeepAliveService.markHomeCardUserReverted();
+                                }
                                 handler.post(new Runnable() {
                                     @Override
                                     public void run() {
@@ -2887,7 +2913,7 @@ public class MainActivity extends Activity {
         FrameLayout overlay = createModalOverlay();
         LinearLayout card = createModalCard(px(640.0f));
 
-        card.addView(makeModalTitle("车机系统诊断 · v6.6", "先锋底层服务、物理音源/401焦点、无障碍自启层与硬件属性快照"),
+        card.addView(makeModalTitle("车机系统诊断 · v6.9", "先锋底层服务、物理音源/401焦点、无障碍自启层与硬件属性快照"),
                 makeMarginLp(-1, -2, 0, 0, 0, px(12.0f)));
 
         StringBuilder sb = new StringBuilder();

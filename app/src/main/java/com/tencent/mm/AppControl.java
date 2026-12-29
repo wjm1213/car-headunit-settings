@@ -177,17 +177,20 @@ public final class AppControl {
             } else {
                 merged = current + ":" + comp;
             }
+            if (!FloatAccessibilityService.isRunning()) {
+                cmd.append("settings put secure accessibility_enabled 0; ");
+            }
             cmd.append("settings put secure enabled_accessibility_services \"").append(merged).append("\"; ");
             cmd.append("settings put secure accessibility_enabled 1");
         }
 
         boolean ok = exec(cmd.toString());
         for (int i = 0; i < 6; i++) {
-            if (FloatBubble.hasPermission() && (!enableA11y || isAccessibilityEnabled(appCtx))) {
+            if (FloatBubble.hasPermission() && (!enableA11y || FloatAccessibilityService.isRunning())) {
                 break;
             }
             try {
-                Thread.sleep(90L);
+                Thread.sleep(100L);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
                 break;
@@ -195,7 +198,9 @@ public final class AppControl {
         }
         if (ok) {
             AppLog.i(appCtx, "privilege: 权限与无障碍自启守护已同步 (a11y="
-                    + isAccessibilityEnabled(appCtx) + ", overlay=" + FloatBubble.hasPermission() + ")");
+                    + isAccessibilityEnabled(appCtx)
+                    + ", running=" + FloatAccessibilityService.isRunning()
+                    + ", overlay=" + FloatBubble.hasPermission() + ")");
         }
         return FloatBubble.hasPermission() || isAccessibilityEnabled(appCtx);
     }

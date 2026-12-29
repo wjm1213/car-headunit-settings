@@ -35,7 +35,21 @@ public class KeepAliveService extends Service {
     private static final long WAKE_STAGE2_DELAY_MS = 3800L;
     private static final long MIN_SLEEP_DURATION_MS = 5000L;
 
-    private static volatile boolean bootHardwareTasksExecuted;
+    private static volatile boolean adbBootTasksExecuted;
+    private static volatile boolean homeCardBootApplied;
+    private static volatile boolean bootWakeHandled;
+
+    public static boolean isBootWakeHandled() {
+        return bootWakeHandled;
+    }
+
+    public static void markHomeCardUserReverted() {
+        homeCardBootApplied = true;
+    }
+
+    public static void resetHomeCardBootState() {
+        homeCardBootApplied = false;
+    }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -63,6 +77,27 @@ public class KeepAliveService extends Service {
         @Override
         public void run() {
             ensurePrivilegeAndFloatAsync(true);
+        }
+    };
+
+    private final Runnable homeCardWave1Runnable = new Runnable() {
+        @Override
+        public void run() {
+            ensureHomeCardMountedAsync("boot_wave1", true);
+        }
+    };
+
+    private final Runnable homeCardWave2Runnable = new Runnable() {
+        @Override
+        public void run() {
+            ensureHomeCardMountedAsync("boot_wave2", true);
+        }
+    };
+
+    private final Runnable homeCardWave3Runnable = new Runnable() {
+        @Override
+        public void run() {
+            ensureHomeCardMountedAsync("boot_wave3", true);
         }
     };
 
@@ -96,6 +131,7 @@ public class KeepAliveService extends Service {
         @Override
         public void run() {
             ensurePrivilegeAndFloatAsync(true);
+            ensureHomeCardMountedAsync("wake_stage1", true);
             if (!UiPrefs.isBootStart(KeepAliveService.this)) {
                 return;
             }
@@ -109,6 +145,7 @@ public class KeepAliveService extends Service {
         @Override
         public void run() {
             ensurePrivilegeAndFloatAsync(false);
+            ensureHomeCardMountedAsync("wake_stage2", true);
             if (!UiPrefs.isBootStart(KeepAliveService.this)) {
                 return;
             }
@@ -185,9 +222,16 @@ public class KeepAliveService extends Service {
         ensurePrivilegeAndFloatAsync(false);
 
         boolean fromBootEvent = intent != null && intent.getBooleanExtra("from_boot_event", false);
-        if (fromBootEvent || SystemClock.elapsedRealtime() < 120000L) {
+        if (fromBootEvent) {
+            bootWakeHandled = true;
+        }
+        boolean needHomeCardMount = UiPrefs.isHomeCardBoot(appCtx) && !homeCardBootApplied;
+        if (fromBootEvent || SystemClock.elapsedRealtime() < 180000L || needHomeCardMount) {
             runBootHardwareAutostartOnce(appCtx);
-            if (UiPrefs.isFloatOn(appCtx)) {
+            if (needHomeCardMount) {
+                scheduleMultiWaveHomeCardEnsure();
+            }
+            if (UiPrefs.isFloatOn(appCtx) && (fromBootEvent || SystemClock.elapsedRealtime() < 180000L)) {
                 scheduleMultiWaveFloatEnsure();
             }
         }
@@ -221,22 +265,59 @@ public class KeepAliveService extends Service {
         mainHandler.postDelayed(floatWave3Runnable, 9500L);
     }
 
-    private void runBootHardwareAutostartOnce(final Context appCtx) {
-        if (bootHardwareTasksExecuted) {
-            return;
-        }
-        bootHardwareTasksExecuted = true;
-        final boolean autoWirelessAdb = UiPrefs.isWirelessAdbBoot(appCtx);
-        final boolean autoUsbAdb = UiPrefs.isUsbAdbBoot(appCtx);
-        final boolean autoHomeCard = UiPrefs.isHomeCardBoot(appCtx);
-        if (!autoWirelessAdb && !autoUsbAdb && !autoHomeCard) {
+    private void scheduleMultiWaveHomeCardEnsure() {
+        mainHandler.removeCallbacks(homeCardWave1Runnable);
+        mainHandler.removeCallbacks(homeCardWave2Runnable);
+        mainHandler.removeCallbacks(homeCardWave3Runnable);
+        mainHandler.postDelayed(homeCardWave1Runnable, 3500L);
+        mainHandler.postDelayed(homeCardWave2Runnable, 9500L);
+        mainHandler.postDelayed(homeCardWave3Runnable, 18000L);
+    }
+
+    private void ensureHomeCardMountedAsync(final String reason, final boolean watchCarPlayForeground) {
+        final Context appCtx = getApplicationContext();
+        if (!UiPrefs.isHomeCardBoot(appCtx)) {
             return;
         }
         worker.execute(new Runnable() {
             @Override
             public void run() {
-                // 等待先锋底层控制通道就绪（最多等待约 8 秒）
-                for (int i = 0; i < 16; i++) {
+                if (!UiPrefs.isHomeCardBoot(appCtx)) {
+                    return;
+                }
+                if (HomeCardMod.isFullyMounted()) {
+                    homeCardBootApplied = true;
+                    return;
+                }
+                if (!AppControl.channelReady()) {
+                    AppLog.i(appCtx, "home_card[" + reason + "]: 控制通道未就绪，等待下次巡检重试");
+                    return;
+                }
+                boolean ok = HomeCardMod.apply(appCtx,
+                        UiPrefs.isHomeCardFengyun(appCtx),
+                        UiPrefs.isHomeCardIqt(appCtx),
+                        true,
+                        watchCarPlayForeground);
+                if (ok && HomeCardMod.isFullyMounted()) {
+                    homeCardBootApplied = true;
+                    AppLog.i(appCtx, "home_card[" + reason + "]: 巡检自动挂载成功");
+                }
+            }
+        });
+    }
+
+    private void runBootHardwareAutostartOnce(final Context appCtx) {
+        final boolean needAdb = !adbBootTasksExecuted
+                && (UiPrefs.isWirelessAdbBoot(appCtx) || UiPrefs.isUsbAdbBoot(appCtx));
+        final boolean needHomeCard = !homeCardBootApplied && UiPrefs.isHomeCardBoot(appCtx);
+        if (!needAdb && !needHomeCard) {
+            return;
+        }
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                // 等待先锋底层控制通道就绪（最多等待约 20 秒）
+                for (int i = 0; i < 40; i++) {
                     if (AppControl.channelReady()) {
                         break;
                     }
@@ -248,22 +329,32 @@ public class KeepAliveService extends Service {
                     }
                 }
                 if (!AppControl.channelReady()) {
-                    AppLog.i(appCtx, "adb_autostart: 控制通道未就绪，跳过开机底层自启");
+                    AppLog.i(appCtx, "adb_autostart: 控制通道20s仍未就绪，将由后续巡检继续重试");
                     return;
                 }
                 // 优先在拉起自启动 App 之前挂载桌面双卡片并刷新原厂桌面，同时启用 CarPlay 前台防覆盖守护
-                if (autoHomeCard) {
-                    HomeCardMod.apply(appCtx,
-                            UiPrefs.isHomeCardFengyun(appCtx),
-                            UiPrefs.isHomeCardIqt(appCtx),
-                            true,
-                            true);
+                if (UiPrefs.isHomeCardBoot(appCtx) && !homeCardBootApplied) {
+                    if (HomeCardMod.isFullyMounted()) {
+                        homeCardBootApplied = true;
+                    } else {
+                        boolean ok = HomeCardMod.apply(appCtx,
+                                UiPrefs.isHomeCardFengyun(appCtx),
+                                UiPrefs.isHomeCardIqt(appCtx),
+                                true,
+                                true);
+                        if (ok && HomeCardMod.isFullyMounted()) {
+                            homeCardBootApplied = true;
+                        }
+                    }
                 }
-                if (autoUsbAdb) {
-                    AppControl.setUsbAdbEnabled(appCtx, true);
-                }
-                if (autoWirelessAdb) {
-                    AppControl.setWirelessAdbEnabled(appCtx, true);
+                if (!adbBootTasksExecuted) {
+                    adbBootTasksExecuted = true;
+                    if (UiPrefs.isUsbAdbBoot(appCtx)) {
+                        AppControl.setUsbAdbEnabled(appCtx, true);
+                    }
+                    if (UiPrefs.isWirelessAdbBoot(appCtx)) {
+                        AppControl.setWirelessAdbEnabled(appCtx, true);
+                    }
                 }
                 AppLog.i(appCtx, "=== autostart end uptime=" + SystemClock.elapsedRealtime() + "ms ===");
             }

@@ -3,6 +3,7 @@ package com.tencent.mm;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -63,6 +64,31 @@ public final class HomeCardMod {
         } catch (Throwable unused) {
         }
         return false;
+    }
+
+    public static boolean isFullyMounted() {
+        boolean homeOk = isPathMounted(SYS_HOME_APK);
+        if (!homeOk) {
+            return false;
+        }
+        File sysRed = new File(SYS_RED_APK);
+        return !sysRed.exists() || isPathMounted(SYS_RED_APK);
+    }
+
+    private static File resolveSafeCacheDir(Context appCtx) {
+        if (Build.VERSION.SDK_INT >= 24) {
+            try {
+                Context dpCtx = appCtx.createDeviceProtectedStorageContext();
+                if (dpCtx != null) {
+                    File dpCache = dpCtx.getCacheDir();
+                    if (dpCache != null) {
+                        return dpCache;
+                    }
+                }
+            } catch (Throwable unused) {
+            }
+        }
+        return appCtx.getCacheDir();
     }
 
     public static boolean isPathMounted(String path) {
@@ -193,7 +219,7 @@ public final class HomeCardMod {
                 unmountOnly();
             }
             AppLog.i(appCtx, "home_card: 正在基于本机原厂桌面生成补丁缓存 (" + targetFlags + ")...");
-            File cacheDir = appCtx.getCacheDir();
+            File cacheDir = resolveSafeCacheDir(appCtx);
             File tmpHome = new File(cacheDir, "home_carplay.apk.tmp");
             File tmpRed = new File(cacheDir, "home_theme_Red_carplay.apk.tmp");
             try {
