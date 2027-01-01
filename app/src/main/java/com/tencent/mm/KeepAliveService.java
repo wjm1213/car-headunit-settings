@@ -300,6 +300,8 @@ public class KeepAliveService extends Service {
                         watchCarPlayForeground);
                 if (ok && HomeCardMod.isFullyMounted()) {
                     homeCardBootApplied = true;
+                    UiPrefs.pushWidgetConfigToCarPlay(appCtx);
+                    UiPrefs.pushMapModeToBridge(appCtx);
                     AppLog.i(appCtx, "home_card[" + reason + "]: 巡检自动挂载成功");
                 }
             }
@@ -346,6 +348,8 @@ public class KeepAliveService extends Service {
                             homeCardBootApplied = true;
                         }
                     }
+                    UiPrefs.pushWidgetConfigToCarPlay(appCtx);
+                    UiPrefs.pushMapModeToBridge(appCtx);
                 }
                 if (!adbBootTasksExecuted) {
                     adbBootTasksExecuted = true;

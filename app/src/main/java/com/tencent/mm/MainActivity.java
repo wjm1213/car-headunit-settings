@@ -287,7 +287,7 @@ public class MainActivity extends Activity {
             Context appCtx = getApplicationContext();
             FloatBubble.app = appCtx;
             AppLog.ensureLoaded(appCtx);
-            String logVer = "6.9";
+            String logVer = "7.0";
             try {
                 String pv = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (pv != null && !pv.isEmpty()) {
@@ -659,7 +659,7 @@ public class MainActivity extends Activity {
         countLp.rightMargin = px(10.0f);
         rightRow.addView(countLabel, countLp);
 
-        String versionName = "6.9";
+        String versionName = "7.0";
         try {
             String pkgVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
             if (pkgVer != null && !pkgVer.isEmpty()) {
@@ -2317,6 +2317,7 @@ public class MainActivity extends Activity {
             public void run() {
                 final boolean ready = AppControl.channelReady();
                 final int bridgeSt = HomeCardMod.getBridgeStatus(getApplicationContext());
+                final int mapBridgeSt = HomeCardMod.getMapBridgeStatus(getApplicationContext());
                 final int[] st = new int[CTRL_PKGS.length];
                 for (int i = 0; i < CTRL_PKGS.length; i++) {
                     st[i] = AppControl.state(getApplicationContext(), CTRL_PKGS[i]);
@@ -2331,6 +2332,8 @@ public class MainActivity extends Activity {
                             }
                             boolean isBridgeRow = HomeCardMod.WECARFLOW_PKG.equals(CTRL_PKGS[i])
                                     && (bridgeSt == HomeCardMod.BRIDGE_READY || bridgeSt == HomeCardMod.BRIDGE_DISABLED);
+                            boolean isMapBridgeRow = HomeCardMod.WECARNAVI_PKG.equals(CTRL_PKGS[i])
+                                    && (mapBridgeSt == HomeCardMod.BRIDGE_READY || mapBridgeSt == HomeCardMod.BRIDGE_DISABLED);
                             boolean en = (st[i] == AppControl.STATE_ENABLED);
                             switches[i].setCheckedSilently(en);
                             switches[i].setEnabled(ready && st[i] != AppControl.STATE_MISSING);
@@ -2340,12 +2343,16 @@ public class MainActivity extends Activity {
                             } else if (en) {
                                 subs[i].setText(isBridgeRow
                                         ? "爱趣听 (CarPlay 媒体桥接) · 已启用，请勿停用"
-                                        : "当前状态：已启用 (开关关闭即可冻结停用)");
+                                        : (isMapBridgeRow
+                                                ? "腾讯地图 (CarPlay 地图/看板桥接) · 已启用，请勿停用"
+                                                : "当前状态：已启用 (开关关闭即可冻结停用)"));
                                 subs[i].setTextColor(COLOR_GREEN_LIGHT);
                             } else {
                                 subs[i].setText(isBridgeRow
                                         ? "爱趣听 (CarPlay 媒体桥接) · 已停用，建议开启"
-                                        : "当前状态：已停用");
+                                        : (isMapBridgeRow
+                                                ? "腾讯地图 (CarPlay 地图/看板桥接) · 已停用，建议开启"
+                                                : "当前状态：已停用"));
                                 subs[i].setTextColor(COLOR_CORAL);
                             }
                         }
@@ -2721,18 +2728,40 @@ public class MainActivity extends Activity {
 
     // ==================== 弹窗 5.5：桌面双卡片替换与 CarPlay 媒体桥接 ====================
 
+    private void styleStringSegmentChips(TextView[] chips, String[] values, String selectedValue) {
+        for (int i = 0; i < chips.length; i++) {
+            if (chips[i] == null) {
+                continue;
+            }
+            boolean sel = values[i].equals(selectedValue);
+            chips[i].setTextColor(sel ? 0xFFFFFFFF : COLOR_TEXT_SECONDARY);
+            chips[i].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            chips[i].setBackground(makeCardBackground(
+                    sel ? COLOR_BLUE : 0x16FFFFFF,
+                    sel ? 0x8893C5FD : 0x24FFFFFF,
+                    px(9.0f), COLOR_RIPPLE));
+        }
+    }
+
     private void openHomeCardModal() {
         dismissOverlay();
         FrameLayout overlay = createModalOverlay();
-        final LinearLayout card = createModalCard(px(620.0f));
+        final LinearLayout card = createModalCard(px(660.0f));
 
         final boolean mountedNow = HomeCardMod.isMounted();
         final int bridgeSt = HomeCardMod.getBridgeStatus(this);
-        final String statusLine = "挂载状态：" + (mountedNow ? "已替换 (内存挂载)" : "原厂样式")
-                + "  |  媒体桥接：" + HomeCardMod.getBridgeStatusLabel(bridgeSt);
+        final int mapBridgeSt = HomeCardMod.getMapBridgeStatus(this);
+        final String statusLine = "挂载：" + (mountedNow ? "已替换" : "原厂")
+                + "  |  音乐桥：" + HomeCardMod.getBridgeStatusLabel(bridgeSt)
+                + "  |  地图桥：" + HomeCardMod.getMapBridgeStatusLabel(mapBridgeSt);
 
-        card.addView(makeModalTitle("原厂桌面卡片美化", statusLine),
-                makeMarginLp(-1, -2, 0, 0, 0, px(12.0f)));
+        card.addView(makeModalTitle("原厂桌面卡片美化与联动 · v7.0", statusLine),
+                makeMarginLp(-1, -2, 0, 0, 0, px(10.0f)));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(true);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
 
         final PillSwitch fySw = new PillSwitch(this);
         fySw.setCheckedSilently(UiPrefs.isHomeCardFengyun(this));
@@ -2742,10 +2771,101 @@ public class MainActivity extends Activity {
                 UiPrefs.sp(MainActivity.this).edit().putBoolean("home_card_fengyun", isChecked).apply();
             }
         });
-        card.addView(makeModalSwitchRow(
+        body.addView(makeModalSwitchRow(
                 "下方卡片：丰云悦享 → Apple CarPlay",
-                "替换原厂丰云底图/Logo 并隐藏空白驾驶评分圆环（点击直达 CarPlay）", fySw),
-                makeMarginLp(-1, px(60.0f), 0, 0, 0, px(8.0f)));
+                "仅替换左上角 Logo，底图与动态圆环全部保留原厂", fySw),
+                makeMarginLp(-1, px(56.0f), 0, 0, 0, px(8.0f)));
+
+        // 右侧圆环显示内容选择（实时广播生效）
+        LinearLayout ringRow = new LinearLayout(this);
+        ringRow.setOrientation(LinearLayout.HORIZONTAL);
+        ringRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ringLbl = new TextView(this);
+        ringLbl.setText("右侧圆环显示：");
+        ringLbl.setTextColor(COLOR_TEXT_SECONDARY);
+        ringLbl.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(13.5f));
+        ringRow.addView(ringLbl, new LinearLayout.LayoutParams(0, -2, 1.0f));
+
+        final String[] ringVals = {"smart", "clock", "date_time", "speed"};
+        final String[] ringLabels = {"智能", "时间/日期", "日期/时间", "车速"};
+        final TextView[] ringChips = new TextView[ringVals.length];
+        for (int i = 0; i < ringVals.length; i++) {
+            final String val = ringVals[i];
+            TextView chip = new TextView(this);
+            chip.setText(ringLabels[i]);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(12.5f));
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(px(10.0f), px(6.0f), px(10.0f), px(6.0f));
+            chip.setClickable(true);
+            ringChips[i] = chip;
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    UiPrefs.setFengYunRingMode(MainActivity.this, val);
+                    UiPrefs.pushWidgetConfigToCarPlay(MainActivity.this);
+                    styleStringSegmentChips(ringChips, ringVals, val);
+                    toast("圆环显示模式已实时同步至 OpenCamryPlay");
+                }
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+            clp.leftMargin = px(6.0f);
+            ringRow.addView(chip, clp);
+        }
+        styleStringSegmentChips(ringChips, ringVals, UiPrefs.getFengYunRingMode(this));
+        body.addView(ringRow, makeMarginLp(-1, -2, px(4.0f), 0, px(4.0f), px(10.0f)));
+
+        // 左侧 715x510 地图卡片模式（com.tencent.wecarnavi 桥接）
+        LinearLayout mapBox = new LinearLayout(this);
+        mapBox.setOrientation(LinearLayout.VERTICAL);
+        mapBox.setPadding(px(12.0f), px(9.0f), px(12.0f), px(9.0f));
+        mapBox.setBackground(makeRoundedDrawable(0x1810B981, 0x4410B981, px(12.0f)));
+
+        LinearLayout mapRow = new LinearLayout(this);
+        mapRow.setOrientation(LinearLayout.HORIZONTAL);
+        mapRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView mapLbl = new TextView(this);
+        mapLbl.setText("左侧地图卡片模式：");
+        mapLbl.setTextColor(COLOR_TEXT_PRIMARY);
+        mapLbl.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(14.0f));
+        mapLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        mapRow.addView(mapLbl, new LinearLayout.LayoutParams(0, -2, 1.0f));
+
+        final String[] mapVals = {"auto", "carplay", "dashboard"};
+        final String[] mapLabels = {"智能自动", "CarPlay 小窗", "大屏看板"};
+        final TextView[] mapChips = new TextView[mapVals.length];
+        for (int i = 0; i < mapVals.length; i++) {
+            final String val = mapVals[i];
+            TextView chip = new TextView(this);
+            chip.setText(mapLabels[i]);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(12.5f));
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(px(11.0f), px(6.0f), px(11.0f), px(6.0f));
+            chip.setClickable(true);
+            mapChips[i] = chip;
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    UiPrefs.setMapCardMode(MainActivity.this, val);
+                    UiPrefs.pushMapModeToBridge(MainActivity.this);
+                    styleStringSegmentChips(mapChips, mapVals, val);
+                    toast("左侧 715×510 地图模式已切换：" + chip.getText());
+                }
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+            clp.leftMargin = px(6.0f);
+            mapRow.addView(chip, clp);
+        }
+        styleStringSegmentChips(mapChips, mapVals, UiPrefs.getMapCardMode(this));
+        mapBox.addView(mapRow);
+
+        TextView mapHint = new TextView(this);
+        mapHint.setText("原车【导航设置】选「腾讯地图」生效，切回「高德地图」随时恢复原厂高德（也可点卡片右下角切换）");
+        mapHint.setTextColor(COLOR_TEXT_SECONDARY);
+        mapHint.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(11.5f));
+        LinearLayout.LayoutParams mhLp = new LinearLayout.LayoutParams(-2, -2);
+        mhLp.topMargin = px(5.0f);
+        mapBox.addView(mapHint, mhLp);
+        body.addView(mapBox, makeMarginLp(-1, -2, 0, 0, 0, px(8.0f)));
 
         final PillSwitch iqtSw = new PillSwitch(this);
         iqtSw.setCheckedSilently(UiPrefs.isHomeCardIqt(this));
@@ -2755,10 +2875,10 @@ public class MainActivity extends Activity {
                 UiPrefs.sp(MainActivity.this).edit().putBoolean("home_card_iqt", isChecked).apply();
             }
         });
-        card.addView(makeModalSwitchRow(
+        body.addView(makeModalSwitchRow(
                 "上方卡片：爱趣听 → CarPlay 音乐",
-                "保留唱片与上/下一曲、播放键；安装桥接包后显示 CarPlay 实时歌名", iqtSw),
-                makeMarginLp(-1, px(60.0f), 0, 0, 0, px(8.0f)));
+                "仅替换左上角 Logo，底图与唱片/切歌按钮全部保留原厂", iqtSw),
+                makeMarginLp(-1, px(56.0f), 0, 0, 0, px(6.0f)));
 
         final PillSwitch bootSw = new PillSwitch(this);
         bootSw.setCheckedSilently(UiPrefs.isHomeCardBoot(this));
@@ -2786,10 +2906,13 @@ public class MainActivity extends Activity {
                 refreshAllDashboardAsync();
             }
         });
-        card.addView(makeModalSwitchRow(
+        body.addView(makeModalSwitchRow(
                 "开机自动应用卡片替换",
-                "冷启动通道就绪后自动 mount --bind，不改 /system、不触发 dm-verity", bootSw),
-                makeMarginLp(-1, px(60.0f), 0, 0, 0, px(12.0f)));
+                "冷启动通道就绪后自动 mount --bind 并同步圆环与地图看板模式", bootSw),
+                makeMarginLp(-1, px(56.0f), 0, 0, 0, px(4.0f)));
+
+        scroll.addView(body);
+        card.addView(scroll, makeMarginLp(-1, px(360.0f), 0, 0, 0, px(10.0f)));
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2805,7 +2928,9 @@ public class MainActivity extends Activity {
                         bgExecutor.execute(new Runnable() {
                             @Override
                             public void run() {
-                                final boolean ok = HomeCardMod.apply(getApplicationContext(), enFy, enIqt, true);
+                                final boolean ok = HomeCardMod.apply(getApplicationContext(), enFy, enIqt, true, false);
+                                UiPrefs.pushWidgetConfigToCarPlay(getApplicationContext());
+                                UiPrefs.pushMapModeToBridge(getApplicationContext());
                                 handler.post(new Runnable() {
                                     @Override
                                     public void run() {
@@ -2816,7 +2941,7 @@ public class MainActivity extends Activity {
                             }
                         });
                     }
-                }), makeWeightLp(0, px(48.0f), 1.0f, 0, 0, px(8.0f), 0));
+                }), makeWeightLp(0, px(44.0f), 1.0f, 0, 0, px(8.0f), 0));
 
         btnRow.addView(makePanelButton("恢复原厂样式", COLOR_TEXT_PRIMARY, 0x22EF4444, 0x55EF4444,
                 new View.OnClickListener() {
@@ -2841,9 +2966,9 @@ public class MainActivity extends Activity {
                             }
                         });
                     }
-                }), makeWeightLp(0, px(48.0f), 1.0f, 0, 0, 0, 0));
+                }), makeWeightLp(0, px(44.0f), 1.0f, 0, 0, 0, 0));
 
-        card.addView(btnRow, makeMarginLp(-1, -2, 0, 0, 0, px(8.0f)));
+        card.addView(btnRow, makeMarginLp(-1, -2, 0, 0, 0, px(6.0f)));
 
         card.addView(makePanelButton("关闭", COLOR_TEXT_SECONDARY, 0x1AFFFFFF, 0x2EFFFFFF,
                 new View.OnClickListener() {
@@ -2851,7 +2976,7 @@ public class MainActivity extends Activity {
                     public void onClick(View v) {
                         dismissOverlay();
                     }
-                }), makeMarginLp(-1, px(44.0f), 0, 0, 0, 0));
+                }), makeMarginLp(-1, px(42.0f), 0, 0, 0, 0));
 
         showModal(overlay, card);
     }
@@ -2913,7 +3038,7 @@ public class MainActivity extends Activity {
         FrameLayout overlay = createModalOverlay();
         LinearLayout card = createModalCard(px(640.0f));
 
-        card.addView(makeModalTitle("车机系统诊断 · v6.9", "先锋底层服务、物理音源/401焦点、无障碍自启层与硬件属性快照"),
+        card.addView(makeModalTitle("车机系统诊断 · v7.0", "先锋底层服务、物理音源/401焦点、无障碍自启层与硬件属性快照"),
                 makeMarginLp(-1, -2, 0, 0, 0, px(12.0f)));
 
         StringBuilder sb = new StringBuilder();

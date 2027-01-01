@@ -1,6 +1,7 @@
 package com.tencent.mm;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.UserManager;
@@ -177,6 +178,72 @@ public final class UiPrefs {
             return sp(context).getBoolean("home_card_iqt", true);
         } catch (Throwable unused) {
             return true;
+        }
+    }
+
+    /** smart / clock / date_time / speed */
+    public static String getFengYunRingMode(Context context) {
+        try {
+            String v = sp(context).getString("fengyun_ring_mode", "smart");
+            if ("clock".equals(v) || "date_time".equals(v) || "speed".equals(v)) {
+                return v;
+            }
+        } catch (Throwable unused) {
+        }
+        return "smart";
+    }
+
+    public static void setFengYunRingMode(Context context, String mode) {
+        try {
+            sp(context).edit().putString("fengyun_ring_mode", mode != null ? mode : "smart").apply();
+        } catch (Throwable unused) {
+        }
+    }
+
+    /** auto / carplay / dashboard */
+    public static String getMapCardMode(Context context) {
+        try {
+            String v = sp(context).getString("map_card_mode", "auto");
+            if ("carplay".equals(v) || "dashboard".equals(v)) {
+                return v;
+            }
+        } catch (Throwable unused) {
+        }
+        return "auto";
+    }
+
+    public static void setMapCardMode(Context context, String mode) {
+        try {
+            sp(context).edit().putString("map_card_mode", mode != null ? mode : "auto").apply();
+        } catch (Throwable unused) {
+        }
+    }
+
+    public static void pushWidgetConfigToCarPlay(Context context) {
+        if (context == null) {
+            return;
+        }
+        try {
+            Intent intent = new Intent("com.opencamry.carplay.ACTION_SET_WIDGET_CONFIG");
+            intent.setPackage(HomeCardMod.CARPLAY_PKG);
+            intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+            intent.putExtra("ring_mode", getFengYunRingMode(context));
+            context.sendBroadcast(intent);
+        } catch (Throwable unused) {
+        }
+    }
+
+    public static void pushMapModeToBridge(Context context) {
+        if (context == null) {
+            return;
+        }
+        try {
+            Intent intent = new Intent("com.tencent.wecarnavi.ACTION_SET_MODE");
+            intent.setPackage(HomeCardMod.WECARNAVI_PKG);
+            intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+            intent.putExtra("mode", getMapCardMode(context));
+            context.sendBroadcast(intent);
+        } catch (Throwable unused) {
         }
     }
 

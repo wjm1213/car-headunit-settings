@@ -33,8 +33,9 @@ public final class HomeCardMod {
     public static final String MOD_HOME_APK = MOD_DIR + "/home_carplay.apk";
     public static final String MOD_RED_APK = MOD_DIR + "/home_theme_Red_carplay.apk";
     public static final String META_FILE = MOD_DIR + "/cache.meta";
-    public static final String ASSET_VERSION = "v1";
+    public static final String ASSET_VERSION = "v3";
     public static final String WECARFLOW_PKG = "com.tencent.wecarflow";
+    public static final String WECARNAVI_PKG = "com.tencent.wecarnavi";
     public static final String CARPLAY_PKG = "com.gtmc.app.fengyunyx.b819";
     private static final String CARPLAY_MAIN_CLS = "com.opencamry.carplay.MainActivity";
     private static final String CARPLAY_STREAMING_FLAG =
@@ -144,6 +145,46 @@ public final class HomeCardMod {
                 return "原厂爱趣听已停用 (未装桥接包)";
             default:
                 return "未安装桥接包";
+        }
+    }
+
+    public static int getMapBridgeStatus(Context context) {
+        if (context == null) {
+            return BRIDGE_NOT_INSTALLED;
+        }
+        try {
+            PackageManager pm = context.getPackageManager();
+            PackageInfo pi = pm.getPackageInfo(WECARNAVI_PKG, 0);
+            if (pi == null) {
+                return BRIDGE_NOT_INSTALLED;
+            }
+            boolean isBridge = (pi.versionName != null && pi.versionName.contains("carplay-map-bridge"))
+                    || pi.versionCode >= 22101790;
+            int st = AppControl.state(context, WECARNAVI_PKG);
+            if (st == AppControl.STATE_MISSING) {
+                return BRIDGE_NOT_INSTALLED;
+            }
+            if (isBridge) {
+                return st == AppControl.STATE_ENABLED ? BRIDGE_READY : BRIDGE_DISABLED;
+            }
+            return st == AppControl.STATE_ENABLED ? BRIDGE_OEM_INSTALLED : BRIDGE_OEM_DISABLED;
+        } catch (Throwable unused) {
+            return BRIDGE_NOT_INSTALLED;
+        }
+    }
+
+    public static String getMapBridgeStatusLabel(int status) {
+        switch (status) {
+            case BRIDGE_READY:
+                return "地图桥接已就绪";
+            case BRIDGE_DISABLED:
+                return "地图桥接已停用 (请在停用程序里开启)";
+            case BRIDGE_OEM_INSTALLED:
+                return "当前为原厂腾讯地图 (未换桥接包)";
+            case BRIDGE_OEM_DISABLED:
+                return "原厂腾讯地图已停用 (未装桥接包)";
+            default:
+                return "未安装地图桥接包";
         }
     }
 

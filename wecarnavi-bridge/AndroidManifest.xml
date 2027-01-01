@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.tencent.wecarnavi"
+    android:versionCode="22101799"
+    android:versionName="2.7.9-carplay-map-bridge">
+
+    <application
+        android:label="CarPlay 地图桥接"
+        android:allowBackup="false">
+
+        <!-- 腾讯 TAES 服务路由元信息（与 ThirdPartyService SMSRouterStrategy 精确匹配） -->
+        <meta-data
+            android:name="SUPPORT_SMS_ROUTE"
+            android:value="true" />
+        <meta-data
+            android:name="com.tencent.taes.framework.CREATE_SMS"
+            android:value="L0.2.1.239" />
+        <meta-data
+            android:name="com.tencent.taes.map.ACTION"
+            android:value="L0.2.1.243" />
+        <meta-data
+            android:name="com.tencent.taes.infodispatcher.ACTION"
+            android:value="L0.2.1.239" />
+
+        <service
+            android:name="com.tencent.wecarnavi.TaesServiceManagerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.tencent.taes.framework.CREATE_SMS" />
+                <action android:name="com.tencent.taes.map.ACTION" />
+                <action android:name="com.tencent.taes.infodispatcher.ACTION" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name="com.tencent.wecarnavi.MapBridgeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.opencamry.carplay.ACTION_DASHBOARD_STATE" />
+                <action android:name="com.tencent.wecarnavi.ACTION_SET_MODE" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name="com.tencent.wecarnavi.LauncherActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.tencent.wecar.navi.intentapi" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="wecarnavi" />
+                <data android:scheme="wecar" />
+            </intent-filter>
+        </activity>
+
+    </application>
+
+</manifest>

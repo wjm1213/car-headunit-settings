@@ -61,8 +61,8 @@ fi
     --manifest "$ROOT/app/src/main/AndroidManifest.xml" \
     --min-sdk-version 21 \
     --target-sdk-version 28 \
-    --version-code 69 \
-    --version-name 6.9 \
+    --version-code 70 \
+    --version-name 7.0 \
     "${ASSETS_ARGS[@]}" \
     --java "$BUILD/gen" \
     -o "$BUILD/base.apk" \
@@ -113,7 +113,7 @@ fi
 
 OUT_DIR="$ROOT/app/build/outputs/apk/release"
 mkdir -p "$OUT_DIR"
-OUT_APK="$OUT_DIR/车机设置v6.9.apk"
+OUT_APK="$OUT_DIR/车机设置v7.0.apk"
 "$BT/apksigner" sign \
     --ks "$KEYSTORE" \
     --ks-type "$KEYSTORE_TYPE" \
