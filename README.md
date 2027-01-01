@@ -2,12 +2,13 @@
 
 轻量级先锋/丰田 Android 车机仪表盘控制与增强工具（纯原生 Android SDK 实现，零第三方依赖）。
 
-## 主要功能 (v6.7)
+## 主要功能 (v7.0)
 
-- **原厂桌面双卡片安全替换 + WeCarFlow 媒体桥接**（`HomeCardMod` + `wecarflow-bridge/`）：
-  - 仅在 `assets/home_card_mod/` 内置 20 张轻量 PNG / `.9.png` 替换切图（覆盖默认与红色主题的常规版 / 813B 版），首次应用时读取本机 `/system/app/home/home.apk` 与 `home_theme_Red.apk` 本地动态打补丁并缓存至 `/data/local/tmp/carplay_card_mod/`，通过内存 `mount --bind` 生效，**不写 `/system`、不触发 `dm-verity`**，支持开机自动应用与一键卸载还原
-  - **下方丰云悦享卡片 → Apple CarPlay** 入口卡片（隐藏空白驾驶评分圆环）；**上方爱趣听卡片 → CarPlay 音乐**（保留原厂唱片与上/下一曲、播放键）
-  - 配套轻量化 `wecarflow-bridge/` 子工程（`com.tencent.wecarflow`，仅 `16 KB`），实现原厂 `FlowPlayControl` Messenger 协议，对接 `OpenCamryPlay` 实时显示歌名/播放状态并转发播放、暂停、切歌指令
+- **原厂桌面三卡联动与极简 Logo 替换**（`HomeCardMod` + `wecarnavi-bridge/` + `wecarflow-bridge/`）：
+  - **极简 Logo 替换**（`HomeCardMod`，`ASSET_VERSION="v3"`）：仅在 `assets/home_card_mod/` 内置 **4 张左上角 Logo `.9.png`**（默认与红色主题的 `Apple CarPlay` 与 `CarPlay 音乐`），**卡片底图、原厂动态圆环与唱片/切歌按钮全部保留原厂**，整包瘦身至约 **`187 KB`**。首次应用时读取本机 `/system/app/home/home.apk` 与 `home_theme_Red.apk` 本地动态打补丁并缓存至 `/data/local/tmp/carplay_card_mod/`，通过内存 `mount --bind` 生效，**不写 `/system`、不触发 `dm-verity`**，支持开机多波次自动应用、CarPlay 前台防覆盖守护（v6.9+）与一键卸载还原
+  - **左侧 715×510 地图卡片桥接**（`wecarnavi-bridge/`，`com.tencent.wecarnavi`，`28 KB`）：实现原厂 `ThirdPartyService` 的 TAES `IServiceManagerService` + `IMapSurfaceService` Binder 协议（兼容 `com.tencent.wecar.navi.intentapi` 启动入口），**保留原厂高德地图 `com.autonavi.amapauto` 不动**。在原车【导航设置】选「腾讯地图」即可接管左侧 `715×510` 画面，支持在车机设置或卡片右下角热区实时切换 **智能自动 / CarPlay 小窗 / 大屏看板（大字时钟·日期·实时车速/TBT 导航·歌名歌词）**；采用 `EGL14+GLES20` 与 `OpenCamryPlay` `MediaCodec` 串行互斥切换，杜绝 Android 7.1 `BufferQueueProducer already connected` 冲突
+  - **右下方丰云悦享动态仪表联动**（配合 `OpenCamryPlay 0.1.39+`）：左侧 2 行实时显示无线 CarPlay 连接阶段、通话状态/实时车速/已连设备名/热点就绪状态；右侧原厂动态圆环支持在车机设置「桌面卡片」中实时切换 4 档（**智能 / 时间·日期 / 日期·时间 / 车速**），无需重启桌面
+  - **右上方爱趣听媒体桥接**（`wecarflow-bridge/`，`com.tencent.wecarflow`，仅 `16 KB`）：实现原厂 `FlowPlayControl` Messenger 协议，对接 `OpenCamryPlay` 实时显示歌名/播放状态并转发播放、暂停、切歌指令；停用程序列表对两个桥接包均提供防误停用提示
 
 - **先锋原厂物理广播切源 + 401 音频焦点协同**（`PioneerRadioBridge`）：
   - 反射对接 `jp.pioneer.ceam.MediaManager.MediaController.getInstance()`，实时读取 `getCurSource(1)` 并调用 `change2Source(1, fmSourceId)` 直接切换底层硬件广播音源（无需跳离导航/地图画面，也支持勾选切广播后自动退回上一界面或同步打开收音机画面）
@@ -29,8 +30,14 @@
   - **蓝牙 / WiFi 连接**：自动识别 Wi-Fi `5G / 2.4G` 频段，支持直达设置页或右侧药丸开关一键启停
   - **底部实时运行日志面板**：完整记录冷启动自启、无障碍连接、ADB 切换与通道命令日志（支持持久化回看与一键清空）
 
-## 编译说明
+## 编译与安装说明
 
 使用 Android Studio 打开本工程即可编译，或直接运行构建脚本打包 APK（支持通过 `KEYSTORE_PATH` / `KEYSTORE_TYPE` / `KEYSTORE_PASS` / `KEY_ALIAS` / `KEY_PASS` 环境变量传入正式签名）：
-- 主应用：`bash build_apk.sh`（输出至 `app/build/outputs/apk/release/`）
+- 主应用：`bash build_apk.sh`（输出至 `app/build/outputs/apk/release/车机设置v7.0.apk`）
+- 左侧地图/看板桥接包：`bash wecarnavi-bridge/build_bridge_apk.sh`（输出至 `wecarnavi-bridge/wecarnavi-carplay-bridge.apk`）
 - 媒体桥接包：`bash wecarflow-bridge/build_bridge_apk.sh`（输出至 `wecarflow-bridge/wecarflow-carplay-bridge.apk`）
+
+### 上车启用三卡联动要点
+1. 安装 `OpenCamryPlay 0.1.39+`、`wecarnavi-carplay-bridge.apk`、`wecarflow-carplay-bridge.apk`（可选，用于爱趣听实时歌名/切歌）和 `车机设置v7.0.apk`；若车机预装原厂腾讯地图导致签名冲突，需先替换/卸载原厂 `com.tencent.wecarnavi`（高德地图保持不动）。
+2. 在原车 **【导航设置】→ 选择「腾讯地图」** 即可激活左侧 `715×510` 地图/看板桥接；切回 **「高德地图」** 随时恢复原厂高德。
+3. 打开 **车机设置 v7.0 → 桌面卡片**，点 **立即应用替换** 即可仅替换左上角 Logo 并保留原厂底图与动态圆环，随后可实时切换丰云圆环 4 档内容与左侧地图 3 档模式。
