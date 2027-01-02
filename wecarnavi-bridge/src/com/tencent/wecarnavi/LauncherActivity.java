@@ -9,14 +9,17 @@ import android.os.Bundle;
  */
 public class LauncherActivity extends Activity {
     private static final String CARPLAY_PKG = "com.gtmc.app.fengyunyx.b819";
-    private static final String CARPLAY_MAIN_CLS = "com.opencamry.carplay.MainActivity";
+    private static final String CARPLAY_MAIN_CLS = "com.gtmc.app.fengyunyx.b819.MyActivity";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         try {
-            Intent intent = new Intent();
-            intent.setClassName(CARPLAY_PKG, CARPLAY_MAIN_CLS);
+            Intent intent = getPackageManager().getLaunchIntentForPackage(CARPLAY_PKG);
+            if (intent == null) {
+                intent = new Intent();
+                intent.setClassName(CARPLAY_PKG, CARPLAY_MAIN_CLS);
+            }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             startActivity(intent);
         } catch (Throwable ignored) {

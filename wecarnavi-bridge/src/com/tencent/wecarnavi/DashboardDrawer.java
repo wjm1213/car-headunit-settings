@@ -1,8 +1,11 @@
 package com.tencent.wecarnavi;
 
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -30,6 +33,9 @@ final class DashboardDrawer {
     private final Paint arcFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    private final Path clipPath = new Path();
+    private final Rect srcRect = new Rect();
+    private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private int lastBgH = -1;
     private boolean lastNight = true;
 
@@ -44,7 +50,7 @@ final class DashboardDrawer {
         arcFillPaint.setStrokeCap(Paint.Cap.ROUND);
     }
 
-    void draw(Canvas c, int w, int h, MapSurfaceController.DashboardState s, String mode) {
+    void draw(Canvas c, int w, int h, MapSurfaceController.DashboardState s, String mode, Bitmap artwork) {
         boolean night = s.nightMode;
         int cBgTop = night ? 0xFF0B140F : 0xFF13221A;
         int cBgBot = night ? 0xFF122119 : 0xFF1B2E24;
@@ -165,16 +171,28 @@ final class DashboardDrawer {
         strokePaint.setColor(cBorder);
         c.drawRoundRect(rect, 22f, 22f, strokePaint);
 
-        // 左侧音乐徽章
+        // 左侧专辑封面（有封面时圆角裁剪绘制）或音乐徽章
         RectF badge = new RectF(38f, botTop + 26f, 106f, botTop + 94f);
-        cardPaint.setColor(s.playing ? 0xFF164A27 : 0xFF223328);
-        c.drawRoundRect(badge, 18f, 18f, cardPaint);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setTypeface(Typeface.DEFAULT_BOLD);
-        textPaint.setTextSize(34f);
-        textPaint.setColor(s.playing ? cPrimary : cSub);
-        c.drawText(s.playing ? "♪" : "▶", badge.centerX(), badge.centerY() + 12f, textPaint);
-        textPaint.setTextAlign(Paint.Align.LEFT);
+        if (s.streaming && artwork != null && !artwork.isRecycled()) {
+            c.save();
+            clipPath.reset();
+            clipPath.addRoundRect(badge, 14f, 14f, Path.Direction.CW);
+            c.clipPath(clipPath);
+            srcRect.set(0, 0, artwork.getWidth(), artwork.getHeight());
+            c.drawBitmap(artwork, srcRect, badge, bmpPaint);
+            c.restore();
+            strokePaint.setColor(0x55FFFFFF);
+            c.drawRoundRect(badge, 14f, 14f, strokePaint);
+        } else {
+            cardPaint.setColor(s.playing ? 0xFF164A27 : 0xFF223328);
+            c.drawRoundRect(badge, 18f, 18f, cardPaint);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            textPaint.setTextSize(34f);
+            textPaint.setColor(s.playing ? cPrimary : cSub);
+            c.drawText(s.playing ? "♪" : "▶", badge.centerX(), badge.centerY() + 12f, textPaint);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+        }
 
         float textMaxW = w - 318f;
         String mainLine;

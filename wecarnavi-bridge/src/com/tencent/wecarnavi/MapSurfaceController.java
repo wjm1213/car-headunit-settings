@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.os.Binder;
 import android.os.Handler;
@@ -15,6 +16,9 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.Surface;
 
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -37,7 +41,7 @@ public final class MapSurfaceController {
     public static final String MODE_DASHBOARD = "dashboard";
 
     private static final String CARPLAY_PKG = "com.gtmc.app.fengyunyx.b819";
-    private static final String CARPLAY_MAIN_CLS = "com.opencamry.carplay.MainActivity";
+    private static final String CARPLAY_MAIN_CLS = "com.gtmc.app.fengyunyx.b819.MyActivity";
 
     private static final int TX_CREATE_SURFACE = 1;
     private static final int TX_UPDATE_SURFACE = 2;
@@ -63,6 +67,8 @@ public final class MapSurfaceController {
     private final OpenCamryBridgeClient bridgeClient;
 
     private final DashboardState state = new DashboardState();
+    private volatile String lastFetchedImageUrl = "";
+    private volatile Bitmap artworkBitmap;
     private volatile String mode = MODE_AUTO;
     private volatile Surface homeSurface;
     private volatile int surfaceWidth = 715;
@@ -185,11 +191,16 @@ public final class MapSurfaceController {
             state.title = safe(intent.getStringExtra("title"), state.title);
             state.artist = safe(intent.getStringExtra("artist"), state.artist);
             state.album = safe(intent.getStringExtra("album"), state.album);
+            String newImgUrl = safe(intent.getStringExtra("image_url"), state.imageUrl);
+            state.imageUrl = newImgUrl;
             state.callState = intent.getIntExtra("call_state", state.callState);
             state.navActive = intent.getBooleanExtra("nav_active", state.navActive);
             state.navAction = intent.getIntExtra("nav_action", state.navAction);
             state.navDistanceMeters = intent.getIntExtra("nav_distance", state.navDistanceMeters);
             state.navRoadName = safe(intent.getStringExtra("nav_road"), state.navRoadName);
+            if (!newImgUrl.equals(lastFetchedImageUrl)) {
+                fetchArtworkAsync(newImgUrl);
+            }
         }
         bridgeClient.ensureBound();
         scheduleReconcile();
@@ -261,7 +272,7 @@ public final class MapSurfaceController {
         Bitmap bmp = eglRenderer.getBitmap();
         Canvas canvas = eglRenderer.getCanvas();
         if (bmp != null && canvas != null) {
-            drawer.draw(canvas, bmp.getWidth(), bmp.getHeight(), snap, mode);
+            drawer.draw(canvas, bmp.getWidth(), bmp.getHeight(), snap, mode, artworkBitmap);
             eglRenderer.present();
         }
         renderHandler.removeCallbacks(tickRunnable);
@@ -307,10 +318,52 @@ public final class MapSurfaceController {
         }
     }
 
+    private void fetchArtworkAsync(final String url) {
+        lastFetchedImageUrl = url;
+        if (url == null || url.isEmpty() || !url.startsWith("http://127.0.0.1:")) {
+            artworkBitmap = null;
+            return;
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(url).openConnection();
+                    conn.setConnectTimeout(1500);
+                    conn.setReadTimeout(1500);
+                    if (conn.getResponseCode() == 200) {
+                        try (InputStream is = conn.getInputStream()) {
+                            Bitmap raw = BitmapFactory.decodeStream(is);
+                            if (raw != null && url.equals(lastFetchedImageUrl)) {
+                                Bitmap scaled = Bitmap.createScaledBitmap(raw, 96, 96, true);
+                                if (scaled != raw) {
+                                    raw.recycle();
+                                }
+                                artworkBitmap = scaled;
+                                scheduleReconcile();
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            }
+        }, "art-fetch");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void openFullScreenCarPlay() {
         try {
-            Intent intent = new Intent();
-            intent.setClassName(CARPLAY_PKG, CARPLAY_MAIN_CLS);
+            Intent intent = appCtx.getPackageManager().getLaunchIntentForPackage(CARPLAY_PKG);
+            if (intent == null) {
+                intent = new Intent();
+                intent.setClassName(CARPLAY_PKG, CARPLAY_MAIN_CLS);
+            }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             appCtx.startActivity(intent);
         } catch (Throwable t) {
@@ -542,6 +595,7 @@ public final class MapSurfaceController {
         public String title = "";
         public String artist = "";
         public String album = "";
+        public String imageUrl = "";
         public int callState = 0;
         public boolean navActive = false;
         public int navAction = 0;
@@ -563,6 +617,7 @@ public final class MapSurfaceController {
             c.title = title;
             c.artist = artist;
             c.album = album;
+            c.imageUrl = imageUrl;
             c.callState = callState;
             c.navActive = navActive;
             c.navAction = navAction;

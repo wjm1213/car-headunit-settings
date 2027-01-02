@@ -37,7 +37,7 @@ public final class HomeCardMod {
     public static final String WECARFLOW_PKG = "com.tencent.wecarflow";
     public static final String WECARNAVI_PKG = "com.tencent.wecarnavi";
     public static final String CARPLAY_PKG = "com.gtmc.app.fengyunyx.b819";
-    private static final String CARPLAY_MAIN_CLS = "com.opencamry.carplay.MainActivity";
+    private static final String CARPLAY_MAIN_CLS = "com.gtmc.app.fengyunyx.b819.MyActivity";
     private static final String CARPLAY_STREAMING_FLAG =
             "/data/user/0/" + CARPLAY_PKG + "/files/run/streaming.flag";
 
